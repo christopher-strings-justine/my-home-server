@@ -1,0 +1,9 @@
+title: Home Server Dashboard
+base: http://localhost:3000
+layout:
+  Network & Security:
+    style: grid
+    columns: 2
+  Media Streaming:
+    style: grid
+    columns: 2

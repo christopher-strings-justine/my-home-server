@@ -1,0 +1,16 @@
+version: "3.8"
+
+services:
+  homepage:
+    container_name: homepage
+    image: ghcr.io/gethomepage/homepage:latest
+    ports:
+      - "${HOMEPAGE_PORT}:3000"
+    environment:
+      TZ: ${TIMEZONE}
+      # Handles the security feature highlighted in image_842e79.jpg
+      HOMEPAGE_ALLOWED_HOSTS: ${ALLOWED_HOSTS}
+    volumes:
+      - './config:/app/config'
+      - '/var/run/docker.sock:/var/run/docker.sock:ro' # Allows homepage to see if containers are running
+    restart: unless-stopped

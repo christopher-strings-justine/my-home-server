@@ -1,0 +1,12 @@
+- logo:
+    icon: homebox
+- datetime:
+    text_size: xl
+    format:
+      date: style_long
+      time: style_short
+- system:
+    style: expanded
+    showCpu: true
+    showRam: true
+    showDisk: true
