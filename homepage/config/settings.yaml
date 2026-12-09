@@ -1,7 +1,12 @@
 ---
-# For configuration options and examples, please see:
-# https://gethomepage.dev/configs/settings/
+title: Homelab Control Center
+base: http://localhost:3000
+showStats: true
 
-providers:
-  openweathermap: openweathermapapikey
-  weatherapi: weatherapiapikey
+layout:
+  Network & Security:
+    style: grid
+    columns: 2
+  Media Streaming:
+    style: grid
+    columns: 2

@@ -1,28 +1,43 @@
 ---
-# For configuration options and examples, please see:
-# https://gethomepage.dev/configs/services/
-
-- My First Group:
-    - My First Service:
-        href: http://localhost/
-        description: Homepage is awesome
-
-- My Second Group:
-    - My Second Service:
-        href: http://localhost/
-        description: Homepage is the best
-
-- My Third Group:
-    - My Third Service:
-        href: http://localhost/
-        description: Homepage is 😎
-- Media: # Or whichever group category name you prefer
+- Network & Security:
+    - Pi-hole:
+        icon: pi-hole.png
+        href: http://localhost:8080/admin
+        description: DNS Ad-Blocker
+        server: my-docker
+        container: pihole
+        showStats: true
+        siteMonitor: http://pihole:80/admin
+        ping: pihole
+        widget:
+          type: pihole
+          url: http://pihole:80
+          key: ${HOMEPAGE_VAR_PIHOLE_KEY}
+- Media Streaming:
+    - Jellyfin:
+        icon: jellyfin.png
+        href: http://localhost:8096/web/#/dashboard
+        description: Jellyfin
+        server: my-docker
+        container: jellyfin
+        showStats: true
+        siteMonitor: http://jellyfin:8096
+        ping: jellyfin
+        widget:
+          type: jellyfin
+          url: http://jellyfin:8096
+          key: ${HOMEPAGE_VAR_JELLYFIN_KEY}
     - Navidrome:
         icon: navidrome.png
-        href: https://music.yourstudentdomain.me   # Your battery-saving Cloudflare URL
-        description: Personal Audio Streaming
+        href: http://localhost:4533/app/#/settings
+        description: Navidrome
+        server: my-docker
+        container: navidrome
+        showStats: true
+        siteMonitor: http://navidrome:4533
+        ping: navidrome
         widget:
           type: navidrome
-          url: http://localhost:4533              # Homepage container hits local port directly if on same machine
-          user: christopher     # The admin user you created
-          password: Jr.135850
+          url: http://navidrome:4533
+          user: ${HOMEPAGE_VAR_NAVIDROME_USER}
+          password: ${HOMEPAGE_VAR_NAVIDROME_PASSWORD}

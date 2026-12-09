@@ -1,0 +1,12 @@
+.env
+**/.env
+children/
+generated/
+homepage/config/logs/
+services/pihole/etc-pihole/
+services/pihole/etc-dnsmasq.d/
+services/scrutiny/config/
+services/scrutiny/influxdb/
+*.log
+*.manifest
+.DS_Store

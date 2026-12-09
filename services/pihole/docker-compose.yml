@@ -1,0 +1,27 @@
+services:
+  pihole:
+    image: pihole/pihole:latest
+    container_name: pihole
+    restart: unless-stopped
+    ports:
+      - "${PIHOLE_DNS_BIND_IP:-0.0.0.0}:53:53/tcp"
+      - "${PIHOLE_DNS_BIND_IP:-0.0.0.0}:53:53/udp"
+      - "${PIHOLE_BIND_IP:-0.0.0.0}:${PIHOLE_PORT:-8080}:80/tcp"
+    environment:
+      TZ: ${TZ:-UTC}
+      FTLCONF_webserver_api_password: ${PIHOLE_PASSWORD:-}
+      FTLCONF_dns_listeningMode: ${PIHOLE_LISTENING_MODE:-all}
+    volumes:
+      - "${PIHOLE_ETC_DIR:-./etc-pihole}:/etc/pihole"
+      - "${PIHOLE_DNSMASQ_DIR:-./etc-dnsmasq.d}:/etc/dnsmasq.d"
+    healthcheck:
+      test: ["CMD", "dig", "+short", "@127.0.0.1", "pi.hole"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - pihole_net
+
+networks:
+  pihole_net:
+    driver: bridge
