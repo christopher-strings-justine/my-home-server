@@ -35,19 +35,14 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
-  ETC_DIR="${ETC_DIR:-$(prompt_with_default "Pi-hole config mount path" "${SCRIPT_DIR}/etc-pihole")}"
-  DNSMASQ_DIR="${DNSMASQ_DIR:-$(prompt_with_default "Pi-hole dnsmasq mount path" "${SCRIPT_DIR}/etc-dnsmasq.d")}"
-  PORT="${PORT:-$(prompt_with_default "Pi-hole web admin port" "8080")}"
-  DNS_BIND_IP="${DNS_BIND_IP:-$(prompt_with_default "DNS port 53 bind IP (use LAN IP if systemd-resolved uses 127.0.0.53)" "0.0.0.0")}"
-  TZ_VAL="$(prompt_with_default "Timezone" "$TZ_VAL")"
   if [[ -z "$PASSWORD" ]]; then
-    read -r -s -p "Pi-hole web admin password (leave blank to auto-generate): " PASSWORD
+    read -r -s -p "Pi-hole web admin password [default: auto-generated]: " PASSWORD
     echo
   fi
 fi
 
-ETC_DIR="$(ensure_dir "${ETC_DIR:-${SCRIPT_DIR}/etc-pihole}" "$NON_INTERACTIVE")"
-DNSMASQ_DIR="$(ensure_dir "${DNSMASQ_DIR:-${SCRIPT_DIR}/etc-dnsmasq.d}" "$NON_INTERACTIVE")"
+ETC_DIR="$(ensure_dir "${ETC_DIR:-${SCRIPT_DIR}/etc-pihole}" 1)"
+DNSMASQ_DIR="$(ensure_dir "${DNSMASQ_DIR:-${SCRIPT_DIR}/etc-dnsmasq.d}" 1)"
 PORT="${PORT:-8080}"
 DNS_BIND_IP="${DNS_BIND_IP:-0.0.0.0}"
 
@@ -66,5 +61,6 @@ docker compose --env-file "$ENV_FILE" -f "${SCRIPT_DIR}/docker-compose.yml" conf
 echo "Wrote ${ENV_FILE}"
 
 if [[ "$SKIP_UP" -eq 0 ]]; then
-  docker compose --env-file "$ENV_FILE" -f "${SCRIPT_DIR}/docker-compose.yml" up -d
+  ensure_docker_running 0
+  "${DOCKER_COMPOSE_CMD[@]}" --env-file "$ENV_FILE" -f "${SCRIPT_DIR}/docker-compose.yml" up -d
 fi

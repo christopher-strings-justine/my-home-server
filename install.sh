@@ -79,21 +79,16 @@ done
 if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
   echo "=== my-home-server Control Center Installer ==="
   HOST_IP="$(prompt_with_default "Host LAN/Tailscale IP" "$HOST_IP")"
-  HOMELAB_SUBNET="$(prompt_with_default "Shared homelab_net IP subnet (CIDR)" "$HOMELAB_SUBNET")"
-  HOMEPAGE_PORT="$(prompt_with_default "Homepage dashboard port" "$HOMEPAGE_PORT")"
-  TZ_VAL="$(prompt_with_default "Shared timezone" "$TZ_VAL")"
-  PUID="$(prompt_with_default "Shared PUID" "$PUID")"
-  PGID="$(prompt_with_default "Shared PGID" "$PGID")"
 
   selected=()
   prompt_yes_no "Include Pi-hole (DNS ad-blocker)?" "Y" && selected+=("pihole")
   prompt_yes_no "Include Dionysus (Jellyfin media server)?" "Y" && selected+=("dionysus")
   prompt_yes_no "Include medusa (Navidrome music server)?" "Y" && selected+=("medusa")
-  if prompt_yes_no "Include net-butler (Caddy reverse proxy with subdomains)?" "N"; then
+  if prompt_yes_no "Include net-butler (Caddy reverse proxy with subdomains)?" "Y"; then
     selected+=("net-butler")
     HOMELAB_DOMAIN="$(prompt_with_default "Reverse-proxy base domain" "$HOMELAB_DOMAIN")"
   fi
-  prompt_yes_no "Include Scrutiny (optional physical S.M.A.R.T. drive telemetry)?" "N" && selected+=("scrutiny")
+  prompt_yes_no "Include Scrutiny (optional physical S.M.A.R.T. drive telemetry)?" "Y" && selected+=("scrutiny")
   CHILDREN_LIST="$(IFS=','; echo "${selected[*]}")"
 fi
 
@@ -205,10 +200,12 @@ done
 
 "${ROOT_DIR}/scripts/render-homepage.sh"
 
-# Validate composed stack
+if [[ "$SKIP_UP" -eq 0 ]]; then
+  ensure_docker_running 1
+fi
 docker compose --env-file "$ENV_FILE" -f "${ROOT_DIR}/generated/compose.homelab.yml" config -q
 echo "Validated ${ROOT_DIR}/generated/compose.homelab.yml"
 
 if [[ "$SKIP_UP" -eq 0 ]]; then
-  docker compose --env-file "$ENV_FILE" -f "${ROOT_DIR}/generated/compose.homelab.yml" up -d
+  "${DOCKER_COMPOSE_CMD[@]}" --env-file "$ENV_FILE" -f "${ROOT_DIR}/generated/compose.homelab.yml" up -d
 fi

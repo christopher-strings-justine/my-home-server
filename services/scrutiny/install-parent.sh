@@ -28,14 +28,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
-  CONFIG_DIR="${CONFIG_DIR:-$(prompt_with_default "Scrutiny config mount path" "${SCRIPT_DIR}/config")}"
-  INFLUX_DIR="${INFLUX_DIR:-$(prompt_with_default "Scrutiny InfluxDB mount path" "${SCRIPT_DIR}/influxdb")}"
-  PORT="${PORT:-$(prompt_with_default "Scrutiny web UI port" "8086")}"
-fi
-
-CONFIG_DIR="$(ensure_dir "${CONFIG_DIR:-${SCRIPT_DIR}/config}" "$NON_INTERACTIVE")"
-INFLUX_DIR="$(ensure_dir "${INFLUX_DIR:-${SCRIPT_DIR}/influxdb}" "$NON_INTERACTIVE")"
+CONFIG_DIR="$(ensure_dir "${CONFIG_DIR:-${SCRIPT_DIR}/config}" 1)"
+INFLUX_DIR="$(ensure_dir "${INFLUX_DIR:-${SCRIPT_DIR}/influxdb}" 1)"
 PORT="${PORT:-8086}"
 validate_port "$PORT" || { echo "Invalid port: $PORT" >&2; exit 1; }
 

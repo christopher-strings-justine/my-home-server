@@ -74,7 +74,7 @@ prompt_with_default() {
   local prompt="$1"
   local default_val="$2"
   local var_out
-  read -r -p "$prompt [$default_val]: " var_out
+  read -r -p "$prompt [default: $default_val]: " var_out
   if [[ -z "$var_out" ]]; then
     printf '%s' "$default_val"
   else
@@ -86,12 +86,76 @@ prompt_yes_no() {
   local prompt="$1"
   local default_ans="${2:-Y}"
   local ans
-  if [[ "$default_ans" =~ ^[Yy]$ ]]; then
-    read -r -p "$prompt [Y/n]: " ans
-    [[ -z "$ans" || "$ans" =~ ^[Yy]$ ]]
+  read -r -p "$prompt [Y/n]: " ans
+  if [[ -z "$ans" ]]; then
+    [[ "$default_ans" =~ ^[Yy]$ ]]
   else
-    read -r -p "$prompt [y/N]: " ans
     [[ "$ans" =~ ^[Yy]$ ]]
+  fi
+}
+
+DOCKER_COMPOSE_CMD=(docker compose)
+
+ensure_dependencies() {
+  local need_git="${1:-0}"
+  local missing=()
+  if [[ "$need_git" -eq 1 ]] && ! command -v git >/dev/null 2>&1; then
+    missing+=("git")
+  fi
+  if ! command -v docker >/dev/null 2>&1; then
+    missing+=("docker")
+  fi
+
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    echo "Missing required tools: ${missing[*]}"
+    if command -v apt-get >/dev/null 2>&1; then
+      sudo apt-get update && sudo apt-get install -y git docker.io docker-compose-v2 || sudo apt-get install -y git docker.io docker-compose-plugin
+    elif command -v pacman >/dev/null 2>&1; then
+      sudo pacman -Sy --noconfirm git docker docker-compose
+    elif command -v dnf >/dev/null 2>&1; then
+      sudo dnf install -y git docker docker-compose-plugin
+    elif command -v zypper >/dev/null 2>&1; then
+      sudo zypper install -y git docker docker-compose
+    else
+      echo "Error: Unsupported package manager. Please install ${missing[*]} manually." >&2
+      return 1
+    fi
+  fi
+
+  if ! docker compose version >/dev/null 2>&1 && ! sudo docker compose version >/dev/null 2>&1; then
+    echo "Error: Docker Compose v2 plugin ('docker compose') is required." >&2
+    return 1
+  fi
+}
+
+ensure_docker_running() {
+  ensure_dependencies "${1:-0}"
+  if docker info >/dev/null 2>&1; then
+    DOCKER_COMPOSE_CMD=(docker compose)
+    return 0
+  fi
+
+  if [[ ! -S /var/run/docker.sock ]]; then
+    echo "Docker daemon is not running. Starting docker service..."
+    if command -v systemctl >/dev/null 2>&1; then
+      sudo systemctl enable --now docker
+    elif command -v service >/dev/null 2>&1; then
+      sudo service docker start
+    fi
+    for _ in 1 2 3 4 5; do
+      [[ -S /var/run/docker.sock ]] && break
+      sleep 1
+    done
+  fi
+
+  if docker info >/dev/null 2>&1; then
+    DOCKER_COMPOSE_CMD=(docker compose)
+  elif sudo docker info >/dev/null 2>&1; then
+    DOCKER_COMPOSE_CMD=(sudo docker compose)
+    echo "Note: Using 'sudo docker compose' (run 'sudo usermod -aG docker \$USER' and re-login for rootless access)."
+  else
+    echo "Error: Docker daemon could not be started or reached at /var/run/docker.sock." >&2
+    return 1
   fi
 }
 

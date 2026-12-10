@@ -35,18 +35,14 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
-  ETC_DIR="${ETC_DIR:-$(prompt_with_default "Pi-hole config mount path" "${SCRIPT_DIR}/etc-pihole")}"
-  DNSMASQ_DIR="${DNSMASQ_DIR:-$(prompt_with_default "Pi-hole dnsmasq mount path" "${SCRIPT_DIR}/etc-dnsmasq.d")}"
-  PORT="${PORT:-$(prompt_with_default "Pi-hole web admin port" "8080")}"
-  DNS_BIND_IP="${DNS_BIND_IP:-$(prompt_with_default "DNS port 53 bind IP" "0.0.0.0")}"
   if [[ -z "$PASSWORD" ]]; then
-    read -r -s -p "Pi-hole web admin password (leave blank to auto-generate): " PASSWORD
+    read -r -s -p "Pi-hole web admin password [default: auto-generated]: " PASSWORD
     echo
   fi
 fi
 
-ETC_DIR="$(ensure_dir "${ETC_DIR:-${SCRIPT_DIR}/etc-pihole}" "$NON_INTERACTIVE")"
-DNSMASQ_DIR="$(ensure_dir "${DNSMASQ_DIR:-${SCRIPT_DIR}/etc-dnsmasq.d}" "$NON_INTERACTIVE")"
+ETC_DIR="$(ensure_dir "${ETC_DIR:-${SCRIPT_DIR}/etc-pihole}" 1)"
+DNSMASQ_DIR="$(ensure_dir "${DNSMASQ_DIR:-${SCRIPT_DIR}/etc-dnsmasq.d}" 1)"
 PORT="${PORT:-8080}"
 DNS_BIND_IP="${DNS_BIND_IP:-0.0.0.0}"
 
