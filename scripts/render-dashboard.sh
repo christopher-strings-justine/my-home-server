@@ -110,13 +110,18 @@ for mf in "${MANIFESTS[@]}"; do
     *) mat_icon="apps" ;;
   esac
 
+  probe_url="${INTERNAL_URL}"
+  if [[ "$CHILD_ID" == "net-butler" ]]; then
+    probe_url="http://caddy:80"
+  fi
+
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "${CHILD_ID}" \
     "${CHILD_NAME}" \
     "${CHILD_GROUP}" \
     "${CONTAINER_NAME}" \
     "${DESCRIPTION:-${CHILD_NAME}}" \
-    "${INTERNAL_URL}" \
+    "${probe_url}" \
     "${SETTINGS_PATH}" \
     "${SUBDOMAIN}" \
     "${HOST_PORT}" \
@@ -126,7 +131,7 @@ for mf in "${MANIFESTS[@]}"; do
 done
 
 if [[ "$USE_CADDY" == "1" ]]; then
-  CADDY_BLOCKS+="http://proxy.${HOMELAB_DOMAIN} {
+  CADDY_BLOCKS+="http://proxy.${HOMELAB_DOMAIN}, http://caddy {
     respond \"net-butler proxy healthy\" 200
 }
 "

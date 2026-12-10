@@ -151,7 +151,7 @@ class DashboardServerTests(unittest.TestCase):
                 "eth1": {"rx_bytes": 50, "tx_bytes": 25},
             },
         })
-        self.assertEqual(parsed["cpu_percent"], 80.0)
+        self.assertEqual(parsed["cpu_percent"], 20.0)
         self.assertEqual(parsed["mem_used_bytes"], 400_000_000)
         self.assertEqual(parsed["mem_percent"], 40.0)
         self.assertEqual(parsed["rx_bytes"], 150)
@@ -317,7 +317,7 @@ class DashboardServerTests(unittest.TestCase):
                     jf = svcs["dionysus"]
                     self.assertEqual(jf["docker"]["state"], "running")
                     self.assertEqual(jf["docker"]["health"], "healthy")
-                    self.assertEqual(jf["docker"]["cpu_percent"], 20.0)
+                    self.assertEqual(jf["docker"]["cpu_percent"], 10.0)
                     self.assertEqual(jf["docker"]["mem_used_bytes"], 500_000_000)
                     self.assertEqual(jf["docker"]["rx_bytes"], 1024)
                     self.assertEqual(jf["docker"]["tx_bytes"], 2048)

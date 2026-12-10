@@ -201,7 +201,7 @@ def parse_container_stats(stats: dict[str, Any]) -> dict[str, Any]:
 
     cpu_percent = 0.0
     if system_delta > 0 and cpu_delta >= 0:
-        cpu_percent = round((cpu_delta / system_delta) * online_cpus * 100.0, 2)
+        cpu_percent = round(min(100.0, (cpu_delta / system_delta) * 100.0), 1)
 
     mem_stats = stats.get("memory_stats") or {}
     usage = int(mem_stats.get("usage") or 0)
