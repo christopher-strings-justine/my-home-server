@@ -16,8 +16,9 @@
           <p class="subtitle" id="host-subtitle">Control Center</p>
         </div>
       </div>
+
       <div class="topbar-actions">
-        <div class="pill" id="docker-pill">
+        <div class="pill" id="docker-pill" role="status" aria-atomic="true">
           <span class="pill-icon" id="docker-pill-icon" aria-hidden="true"></span>
           <span id="docker-pill-text">Checking Docker</span>
         </div>
@@ -25,12 +26,18 @@
           <span class="pill-icon" id="updated-pill-icon" aria-hidden="true"></span>
           <span id="updated-text">Loading</span>
         </div>
-        <button class="btn-icon" id="refresh-btn" type="button" title="Refresh status">
+        <button class="btn-icon" id="pause-btn" type="button" aria-pressed="false" title="Pause or resume auto-refresh">
+          <span class="btn-svg" id="pause-icon" aria-hidden="true"></span>
+          <span id="pause-label">Live</span>
+        </button>
+        <button class="btn-icon" id="refresh-btn" type="button" title="Refresh status now">
           <span class="btn-svg" id="refresh-icon" aria-hidden="true"></span>
           <span>Refresh</span>
         </button>
       </div>
     </header>
+
+    <section class="overview-strip" id="overview-strip" aria-label="Cluster summary"></section>
 
     <main class="content">
       <section class="section" aria-labelledby="storage-heading">
@@ -48,8 +55,12 @@
         <div class="section-header">
           <div class="section-title">
             <span class="section-icon" id="services-section-icon" aria-hidden="true"></span>
-            <h2 id="services-heading">Active Services</h2>
+            <h2 id="services-heading">Services</h2>
           </div>
+          <label class="search-box" for="service-filter">
+            <span class="inline-icon" id="search-icon" aria-hidden="true"></span>
+            <input id="service-filter" type="search" placeholder="Filter services ( / )" autocomplete="off" />
+          </label>
         </div>
         <div id="service-groups" class="service-groups"></div>
       </section>
