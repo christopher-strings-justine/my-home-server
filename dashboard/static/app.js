@@ -21,7 +21,8 @@ const MATERIAL_ICONS = {
   pause: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>',
   play_arrow: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
   content_copy: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>',
-  check: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>'
+  check: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>',
+  help: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17h-2v-2h2v2zm2.07-7.75l-.9.92C13.45 12.9 13 13.5 13 15h-2v-.5c0-1.1.45-2.1 1.17-2.83l1.24-1.26c.37-.36.59-.86.59-1.41 0-1.1-.9-2-2-2s-2 .9-2 2H8c0-2.21 1.79-4 4-4s4 1.79 4 4c0 .88-.36 1.68-.93 2.25z"/></svg>'
 };
 
 let lastData = null;
@@ -72,10 +73,47 @@ function resolveServiceHref(service, data) {
   return service.href || "#";
 }
 
+function getServicePriority(svc) {
+  const docker = svc.docker || {};
+  const probe = svc.probe || {};
+  const state = docker.state || "unknown";
+  const health = docker.health || "unknown";
+
+  if (state !== "running" || health === "unhealthy" || !probe.reachable) {
+    return 0; // Unhealthy or unreachable -> always top
+  }
+  if (health === "starting") {
+    return 1; // Starting -> second
+  }
+  return 2; // Healthy & reachable
+}
+
+function getDockerBadge(svc) {
+  const docker = svc.docker || {};
+  const probe = svc.probe || {};
+  const state = docker.state || "unknown";
+  const health = docker.health || "unknown";
+
+  if (state === "running" && (health === "healthy" || health === "none" || health === "unknown")) {
+    if (!probe.reachable) {
+      return { cls: "warn", icon: "warning", text: "Unreachable" };
+    }
+    return { cls: "ok", icon: "check_circle", text: health === "healthy" ? "Healthy" : "Running" };
+  }
+  if (state === "running" && health === "starting") {
+    return { cls: "warn", icon: "warning", text: "Starting" };
+  }
+  if (state === "unavailable" || state === "not_found") {
+    return { cls: "err", icon: "error", text: state === "not_found" ? "Not Created" : "Docker Error" };
+  }
+  return { cls: "err", icon: "error", text: state };
+}
+
 function initStaticIcons() {
   document.getElementById("brand-icon").innerHTML = iconHtml("hub");
   document.getElementById("refresh-icon").innerHTML = iconHtml("refresh");
   document.getElementById("pause-icon").innerHTML = iconHtml("pause");
+  document.getElementById("guide-icon").innerHTML = iconHtml("help");
   document.getElementById("updated-pill-icon").innerHTML = iconHtml("schedule");
   document.getElementById("storage-section-icon").innerHTML = iconHtml("storage");
   document.getElementById("services-section-icon").innerHTML = iconHtml("apps");
@@ -88,24 +126,31 @@ function renderOverviewStrip(data) {
   const runningCount = services.filter((s) => (s.docker && s.docker.state) === "running").length;
   const reachableCount = services.filter((s) => s.probe && s.probe.reachable).length;
   const healthyDisks = disks.filter((d) => d.available && Number(d.used_percent || 0) < 90).length;
+  const attentionCount = services.filter((s) => getServicePriority(s) === 0).length;
 
   const strip = document.getElementById("overview-strip");
   strip.innerHTML = [
     {
+      label: "Overall Status",
+      value: attentionCount === 0 ? "All Healthy" : `${attentionCount} Need Attention`,
+      icon: attentionCount === 0 ? "check_circle" : "warning",
+      cls: attentionCount === 0 ? "ok" : "err"
+    },
+    {
       label: "Containers Online",
       value: `${runningCount} / ${services.length}`,
-      icon: runningCount === services.length ? "check_circle" : "warning",
+      icon: "apps",
       cls: runningCount === services.length ? "ok" : "warn"
     },
     {
-      label: "Services Reachable",
+      label: "Apps Reachable",
       value: `${reachableCount} / ${services.length}`,
       icon: "network_check",
       cls: reachableCount === services.length ? "ok" : "warn"
     },
     {
-      label: "Storage Mounts",
-      value: `${healthyDisks} / ${disks.length}`,
+      label: "Storage Drives",
+      value: `${healthyDisks} / ${disks.length} OK`,
       icon: "hard_drive",
       cls: healthyDisks === disks.length ? "ok" : "warn"
     }
@@ -145,18 +190,15 @@ function renderSystemAndDisks(data) {
       const pct = Number(d.used_percent || 0);
       const barClass = pct >= 90 ? "err" : pct >= 75 ? "warn" : "";
       const meta = d.available
-        ? `<span>Used ${escapeHtml(formatBytes(d.used_bytes))} of ${escapeHtml(formatBytes(d.total_bytes))}</span><span>Free ${escapeHtml(formatBytes(d.free_bytes))}</span>`
+        ? `<span>${escapeHtml(formatBytes(d.used_bytes))} / ${escapeHtml(formatBytes(d.total_bytes))}</span><span>${escapeHtml(formatBytes(d.free_bytes))} free</span>`
         : `<span>${escapeHtml(d.error || "Unavailable")}</span><span>Offline</span>`;
 
       return `
-        <article class="disk-card">
+        <article class="disk-card" title="${escapeHtml(d.label || d.path)} (${escapeHtml(d.path)})">
           <div class="disk-top">
-            <div>
-              <div class="disk-label">
-                <span class="inline-icon">${iconHtml("hard_drive")}</span>
-                <span>${escapeHtml(d.label || d.path)}</span>
-              </div>
-              <div class="disk-path">${escapeHtml(d.path)}</div>
+            <div class="disk-label">
+              <span class="inline-icon">${iconHtml("hard_drive")}</span>
+              <span class="disk-label-text">${escapeHtml(d.label || d.path)}</span>
             </div>
             <div class="disk-pct">${d.available ? `${escapeHtml(pct)}%` : "N/A"}</div>
           </div>
@@ -170,24 +212,23 @@ function renderSystemAndDisks(data) {
     .join("");
 }
 
-function getDockerBadge(docker) {
-  const state = (docker && docker.state) || "unknown";
-  const health = (docker && docker.health) || "unknown";
-  if (state === "running" && (health === "healthy" || health === "none" || health === "unknown")) {
-    return { cls: "ok", icon: "check_circle", text: health === "healthy" ? "Healthy" : "Running" };
-  }
-  if (state === "running" && health === "starting") {
-    return { cls: "warn", icon: "warning", text: "Starting" };
-  }
-  if (state === "unavailable" || state === "not_found") {
-    return { cls: "warn", icon: "warning", text: state === "not_found" ? "Not Created" : "Socket Offline" };
-  }
-  return { cls: "err", icon: "error", text: state };
-}
-
 function renderServices(data) {
   const container = document.getElementById("service-groups");
-  const allServices = data.services || [];
+  const hint = document.getElementById("services-hint");
+  const allServices = (data.services || []).slice();
+
+  // Sort unhealthy / unreachable containers automatically to the top
+  allServices.sort((a, b) => {
+    const diff = getServicePriority(a) - getServicePriority(b);
+    if (diff !== 0) return diff;
+    return String(a.name || "").localeCompare(String(b.name || ""));
+  });
+
+  const attentionCount = allServices.filter((s) => getServicePriority(s) === 0).length;
+  hint.textContent = attentionCount > 0
+    ? `${attentionCount} unhealthy/offline shown first`
+    : "All apps healthy";
+
   const q = filterQuery.trim().toLowerCase();
   const services = q
     ? allServices.filter((s) =>
@@ -197,91 +238,73 @@ function renderServices(data) {
 
   if (services.length === 0) {
     container.innerHTML = q
-      ? `<div class="empty-state">No services match "${escapeHtml(filterQuery)}".</div>`
-      : '<div class="empty-state">No child services enabled. Run ./install.sh to configure services.</div>';
+      ? `<div class="empty-state">No apps match "${escapeHtml(filterQuery)}".</div>`
+      : '<div class="empty-state">No apps enabled yet. Run ./install.sh to add Jellyfin, Pi-hole, or Navidrome.</div>';
     return;
   }
 
-  const groups = new Map();
-  for (const svc of services) {
-    const g = svc.group || "Services";
-    if (!groups.has(g)) groups.set(g, []);
-    groups.get(g).push(svc);
-  }
+  container.innerHTML = services
+    .map((svc) => {
+      const docker = svc.docker || {};
+      const probe = svc.probe || {};
+      const badge = getDockerBadge(svc);
+      const priority = getServicePriority(svc);
+      const href = resolveServiceHref(svc, data);
+      const probeText = probe.reachable
+        ? probe.latency_ms !== null && probe.latency_ms !== undefined
+          ? `Online · ${probe.latency_ms}ms`
+          : "Online"
+        : probe.error
+          ? "Unreachable"
+          : "Offline";
 
-  const blocks = [];
-  for (const [groupName, items] of groups.entries()) {
-    const cards = items
-      .map((svc) => {
-        const docker = svc.docker || {};
-        const probe = svc.probe || {};
-        const badge = getDockerBadge(docker);
-        const href = resolveServiceHref(svc, data);
-        const probeText = probe.reachable
-          ? probe.latency_ms !== null && probe.latency_ms !== undefined
-            ? `Online · ${probe.latency_ms} ms`
-            : "Online"
-          : probe.error
-            ? "Unreachable"
-            : "Offline";
-
-        return `
-          <article class="service-card">
-            <div class="service-head">
-              <div class="service-identity">
-                <span class="service-icon">${iconHtml(svc.icon || "apps")}</span>
-                <div>
-                  <h3 class="service-name">${escapeHtml(svc.name)}</h3>
-                  <p class="service-desc">${escapeHtml(svc.description || svc.id)}</p>
-                </div>
-              </div>
-              <span class="status-badge ${badge.cls}">
-                <span class="inline-icon">${iconHtml(badge.icon)}</span>
-                <span>${escapeHtml(badge.text)}</span>
-              </span>
-            </div>
-
-            <div class="metrics-grid">
-              <div class="metric-box">
-                <div class="metric-label">${iconHtml("speed")}<span>CPU</span></div>
-                <div class="metric-value">${escapeHtml((docker.cpu_percent ?? 0).toFixed ? docker.cpu_percent.toFixed(1) : docker.cpu_percent ?? 0)}%</div>
-              </div>
-              <div class="metric-box">
-                <div class="metric-label">${iconHtml("memory")}<span>Memory</span></div>
-                <div class="metric-value">${escapeHtml(formatBytes(docker.mem_used_bytes))}</div>
-              </div>
-              <div class="metric-box" title="${escapeHtml(probe.error || "")}">
-                <div class="metric-label">${iconHtml("network_check")}<span>Network</span></div>
-                <div class="metric-value">${escapeHtml(probeText)}</div>
+      return `
+        <article class="service-card ${priority === 0 ? "needs-attention" : ""}">
+          <div class="service-head">
+            <div class="service-identity">
+              <span class="service-icon">${iconHtml(svc.icon || "apps")}</span>
+              <div>
+                <h3 class="service-name">${escapeHtml(svc.name)}</h3>
+                <p class="service-desc">${escapeHtml(svc.description || svc.id)}</p>
               </div>
             </div>
+            <span class="status-badge ${badge.cls}" title="${escapeHtml(docker.status_text || "")}">
+              <span class="inline-icon">${iconHtml(badge.icon)}</span>
+              <span>${escapeHtml(badge.text)}</span>
+            </span>
+          </div>
 
-            <div class="service-footer">
-              <span class="container-tag">${escapeHtml(svc.container_name || svc.id)}</span>
-              <div class="card-actions">
-                <button class="btn-copy" type="button" data-copy-url="${escapeHtml(href)}" title="Copy admin URL" aria-label="Copy ${escapeHtml(svc.name)} URL">
-                  ${iconHtml("content_copy")}
-                </button>
-                <a class="btn-open" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">
-                  <span>Open Admin</span>
-                  ${iconHtml("open_in_new")}
-                </a>
-              </div>
+          <div class="metrics-grid">
+            <div class="metric-box">
+              <div class="metric-label">${iconHtml("speed")}<span>CPU</span></div>
+              <div class="metric-value">${escapeHtml((docker.cpu_percent ?? 0).toFixed ? docker.cpu_percent.toFixed(1) : docker.cpu_percent ?? 0)}%</div>
             </div>
-          </article>
-        `;
-      })
-      .join("");
+            <div class="metric-box">
+              <div class="metric-label">${iconHtml("memory")}<span>Memory</span></div>
+              <div class="metric-value">${escapeHtml(formatBytes(docker.mem_used_bytes))}</div>
+            </div>
+            <div class="metric-box" title="${escapeHtml(probe.error || "")}">
+              <div class="metric-label">${iconHtml("network_check")}<span>Network</span></div>
+              <div class="metric-value">${escapeHtml(probeText)}</div>
+            </div>
+          </div>
 
-    blocks.push(`
-      <div class="service-group">
-        <h3 class="group-heading">${escapeHtml(groupName)}</h3>
-        <div class="service-grid">${cards}</div>
-      </div>
-    `);
-  }
-
-  container.innerHTML = blocks.join("");
+          <div class="service-footer">
+            <span class="group-tag">${escapeHtml(svc.group || "Service")} · ${escapeHtml(svc.container_name || svc.id)}</span>
+            <div class="card-actions">
+              <button class="btn-copy" type="button" data-copy-url="${escapeHtml(href)}" title="Copy URL" aria-label="Copy ${escapeHtml(svc.name)} URL">
+                ${iconHtml("content_copy")}
+              </button>
+              <a class="btn-open" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">
+                <span>Open Settings</span>
+                ${iconHtml("open_in_new")}
+              </a>
+            </div>
+          </div>
+        </article>
+      `;
+    })
+    .join("");
 }
 
 async function refreshStatus() {
@@ -298,15 +321,17 @@ async function refreshStatus() {
 
     document.getElementById("page-title").textContent = data.title || "my-home-server";
     document.getElementById("host-subtitle").textContent = data.use_caddy
-      ? `Control Center · ${data.domain}`
-      : `Control Center · ${window.location.host}`;
+      ? `Home Server Control Center · ${data.domain}`
+      : `Home Server Control Center · ${window.location.host}`;
 
     if (data.docker_available) {
       pill.className = "pill ok";
+      pill.title = "Docker Engine connected";
       pillIcon.innerHTML = iconHtml("check_circle");
       pillText.textContent = "Docker Connected";
     } else {
       pill.className = "pill err";
+      pill.title = data.docker_error || "Docker socket unavailable";
       pillIcon.innerHTML = iconHtml("error");
       pillText.textContent = "Docker Unavailable";
     }
@@ -328,6 +353,18 @@ async function refreshStatus() {
 initStaticIcons();
 
 document.getElementById("refresh-btn").addEventListener("click", refreshStatus);
+
+document.getElementById("guide-btn").addEventListener("click", () => {
+  const btn = document.getElementById("guide-btn");
+  const guide = document.getElementById("beginner-guide");
+  const open = guide.hasAttribute("hidden");
+  if (open) {
+    guide.removeAttribute("hidden");
+  } else {
+    guide.setAttribute("hidden", "");
+  }
+  btn.setAttribute("aria-expanded", String(open));
+});
 
 document.getElementById("pause-btn").addEventListener("click", () => {
   autoRefreshPaused = !autoRefreshPaused;

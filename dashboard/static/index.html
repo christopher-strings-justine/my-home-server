@@ -13,7 +13,7 @@
         <span class="brand-icon" id="brand-icon" aria-hidden="true"></span>
         <div>
           <h1 id="page-title">my-home-server</h1>
-          <p class="subtitle" id="host-subtitle">Control Center</p>
+          <p class="subtitle" id="host-subtitle">Home Server Control Center</p>
         </div>
       </div>
 
@@ -26,6 +26,10 @@
           <span class="pill-icon" id="updated-pill-icon" aria-hidden="true"></span>
           <span id="updated-text">Loading</span>
         </div>
+        <button class="btn-icon" id="guide-btn" type="button" aria-expanded="false" aria-controls="beginner-guide" title="Quick beginner guide">
+          <span class="btn-svg" id="guide-icon" aria-hidden="true"></span>
+          <span>Guide</span>
+        </button>
         <button class="btn-icon" id="pause-btn" type="button" aria-pressed="false" title="Pause or resume auto-refresh">
           <span class="btn-svg" id="pause-icon" aria-hidden="true"></span>
           <span id="pause-label">Live</span>
@@ -37,32 +41,50 @@
       </div>
     </header>
 
+    <aside class="guide-banner" id="beginner-guide" hidden>
+      <div class="guide-grid">
+        <div class="guide-item">
+          <strong>1. Health First</strong>
+          <span>Any stopped, unhealthy, or unreachable service automatically moves to the top of the list so you spot issues right away.</span>
+        </div>
+        <div class="guide-item">
+          <strong>2. Storage Drives</strong>
+          <span>Shows free space on your server root and every mounted media/app drive. Keep drives under 90% used.</span>
+        </div>
+        <div class="guide-item">
+          <strong>3. Open Settings</strong>
+          <span>Click <em>Open Settings</em> on any card to jump straight to that app's admin panel from this computer or your home Wi-Fi.</span>
+        </div>
+      </div>
+    </aside>
+
     <section class="overview-strip" id="overview-strip" aria-label="Cluster summary"></section>
 
     <main class="content">
-      <section class="section" aria-labelledby="storage-heading">
-        <div class="section-header">
-          <div class="section-title">
-            <span class="section-icon" id="storage-section-icon" aria-hidden="true"></span>
-            <h2 id="storage-heading">System &amp; Storage Drive Health</h2>
-          </div>
-          <div class="system-summary" id="system-summary"></div>
-        </div>
-        <div class="disk-grid" id="disk-grid"></div>
-      </section>
-
       <section class="section" aria-labelledby="services-heading">
         <div class="section-header">
           <div class="section-title">
             <span class="section-icon" id="services-section-icon" aria-hidden="true"></span>
-            <h2 id="services-heading">Services</h2>
+            <h2 id="services-heading">Your Apps &amp; Services</h2>
+            <span class="section-hint" id="services-hint">Unhealthy services appear first</span>
           </div>
           <label class="search-box" for="service-filter">
             <span class="inline-icon" id="search-icon" aria-hidden="true"></span>
-            <input id="service-filter" type="search" placeholder="Filter services ( / )" autocomplete="off" />
+            <input id="service-filter" type="search" placeholder="Filter apps ( / )" autocomplete="off" />
           </label>
         </div>
-        <div id="service-groups" class="service-groups"></div>
+        <div id="service-groups" class="service-grid"></div>
+      </section>
+
+      <section class="section" aria-labelledby="storage-heading">
+        <div class="section-header">
+          <div class="section-title">
+            <span class="section-icon" id="storage-section-icon" aria-hidden="true"></span>
+            <h2 id="storage-heading">Storage Drives &amp; Server Health</h2>
+          </div>
+          <div class="system-summary" id="system-summary"></div>
+        </div>
+        <div class="disk-grid" id="disk-grid"></div>
       </section>
     </main>
   </div>

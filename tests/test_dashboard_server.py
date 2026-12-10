@@ -76,10 +76,15 @@ class _MockUnixDockerServer:
                 first_line = req.splitlines()[0] if req else ""
                 path = first_line.split(" ")[1] if len(first_line.split(" ")) > 1 else "/"
                 status, body = self._route(path)
-                payload = json.dumps(body).encode("utf-8")
+                if isinstance(body, bytes):
+                    payload = body
+                    ctype = "text/plain"
+                else:
+                    payload = json.dumps(body).encode("utf-8")
+                    ctype = "application/json"
                 resp = (
                     f"HTTP/1.1 {status} OK\r\n"
-                    f"Content-Type: application/json\r\n"
+                    f"Content-Type: {ctype}\r\n"
                     f"Content-Length: {len(payload)}\r\n"
                     f"Connection: close\r\n\r\n"
                 ).encode("utf-8") + payload
@@ -88,7 +93,7 @@ class _MockUnixDockerServer:
     @staticmethod
     def _route(path: str) -> tuple[int, object]:
         if path == "/_ping":
-            return 200, "OK"
+            return 200, b"OK"
         if path == "/containers/jellyfin/json":
             return 200, {
                 "State": {"Status": "running", "Running": True, "Health": {"Status": "healthy"}},

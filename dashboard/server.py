@@ -53,26 +53,30 @@ class DockerClient:
         self.socket_path = socket_path
         self.timeout = timeout
 
-    def _get_json(self, path: str) -> tuple[int, Any]:
+    def _get_raw(self, path: str) -> tuple[int, bytes]:
         conn = UnixHTTPConnection(self.socket_path, timeout=self.timeout)
         try:
             conn.request("GET", path, headers={"Host": "localhost"})
             resp = conn.getresponse()
-            raw = resp.read()
-            if not raw:
-                return resp.status, {}
-            return resp.status, json.loads(raw.decode("utf-8"))
+            return resp.status, resp.read()
         finally:
             conn.close()
+
+    def _get_json(self, path: str) -> tuple[int, Any]:
+        status, raw = self._get_raw(path)
+        if not raw:
+            return status, {}
+        return status, json.loads(raw.decode("utf-8"))
 
     def ping(self) -> tuple[bool, str | None]:
         if not os.path.exists(self.socket_path):
             return False, f"Docker socket not found: {self.socket_path}"
         try:
-            status, _ = self._get_json("/_ping")
+            status, raw = self._get_raw("/_ping")
             if status == 200:
                 return True, None
-            return False, f"Docker ping returned HTTP {status}"
+            body = raw.decode("utf-8", errors="replace").strip()
+            return False, f"Docker ping returned HTTP {status}: {body}"
         except Exception as exc:  # noqa: BLE001
             return False, str(exc)
 
