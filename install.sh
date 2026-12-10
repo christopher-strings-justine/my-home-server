@@ -12,7 +12,8 @@ CHILDREN_SOURCE=""
 HOST_IP="$(detect_host_ip)"
 HOMELAB_DOMAIN="localhost"
 HOMELAB_SUBNET="172.28.0.0/24"
-HOMEPAGE_PORT="3000"
+DASHBOARD_PORT="3000"
+DASHBOARD_BIND_IP="0.0.0.0"
 TZ_VAL="$(detect_timezone)"
 PUID="$(id -u)"
 PGID="$(id -g)"
@@ -39,7 +40,7 @@ Usage: ./install.sh [OPTIONS]
 
 Control-center installer for my-home-server.
 Selects child services, configures shared homelab_net IP range, mounts storage drives
-read-only into Homepage for drive health, and generates dashboard + proxy configs.
+read-only into the dashboard for drive health, and generates dashboard + proxy configs.
 
 Options:
   --non-interactive           Run without interactive prompts
@@ -49,7 +50,7 @@ Options:
   --host-ip IP                Host LAN/tailnet IP for direct links (default: auto-detected)
   --domain DOMAIN             Domain suffix when net-butler Caddy is enabled (default: localhost)
   --subnet CIDR               Shared Docker bridge IP range for homelab_net (default: 172.28.0.0/24)
-  --homepage-port PORT        Homepage dashboard port (default: 3000)
+  --dashboard-port PORT       Dashboard port (default: 3000)
   --tz TIMEZONE               Shared container timezone
   --puid UID                  Shared container user ID
   --pgid GID                  Shared container group ID
@@ -69,7 +70,7 @@ while [[ $# -gt 0 ]]; do
     --host-ip) HOST_IP="${2:?missing value for --host-ip}"; shift 2 ;;
     --domain) HOMELAB_DOMAIN="${2:?missing value for --domain}"; shift 2 ;;
     --subnet) HOMELAB_SUBNET="${2:?missing value for --subnet}"; shift 2 ;;
-    --homepage-port) HOMEPAGE_PORT="${2:?missing value for --homepage-port}"; shift 2 ;;
+    --dashboard-port) DASHBOARD_PORT="${2:?missing value for --dashboard-port}"; shift 2 ;;
     --tz) TZ_VAL="${2:?missing value for --tz}"; shift 2 ;;
     --puid) PUID="${2:?missing value for --puid}"; shift 2 ;;
     --pgid) PGID="${2:?missing value for --pgid}"; shift 2 ;;
@@ -100,7 +101,7 @@ if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
   CHILDREN_LIST="$(IFS=','; echo "${selected[*]}")"
 fi
 
-validate_port "$HOMEPAGE_PORT" || { echo "Invalid HOMEPAGE_PORT: $HOMEPAGE_PORT" >&2; exit 1; }
+validate_port "$DASHBOARD_PORT" || { echo "Invalid DASHBOARD_PORT: $DASHBOARD_PORT" >&2; exit 1; }
 validate_uint "$PUID" || { echo "Invalid PUID: $PUID" >&2; exit 1; }
 validate_uint "$PGID" || { echo "Invalid PGID: $PGID" >&2; exit 1; }
 
@@ -111,17 +112,12 @@ fi
 
 # Persist parent .env
 ENV_FILE="${ROOT_DIR}/.env"
-ALLOWED_HOSTS="localhost:${HOMEPAGE_PORT},127.0.0.1:${HOMEPAGE_PORT},${HOST_IP}:${HOMEPAGE_PORT}"
-if [[ "$USE_CADDY" -eq 1 ]]; then
-  ALLOWED_HOSTS+=",home.${HOMELAB_DOMAIN}"
-fi
 
 upsert_env_var "$ENV_FILE" "HOST_IP" "$HOST_IP"
 upsert_env_var "$ENV_FILE" "HOMELAB_DOMAIN" "$HOMELAB_DOMAIN"
 upsert_env_var "$ENV_FILE" "HOMELAB_SUBNET" "$HOMELAB_SUBNET"
-upsert_env_var "$ENV_FILE" "HOMEPAGE_PORT" "$HOMEPAGE_PORT"
-upsert_env_var "$ENV_FILE" "HOMEPAGE_BIND_IP" "0.0.0.0"
-upsert_env_var "$ENV_FILE" "HOMEPAGE_ALLOWED_HOSTS" "$ALLOWED_HOSTS"
+upsert_env_var "$ENV_FILE" "DASHBOARD_PORT" "$DASHBOARD_PORT"
+upsert_env_var "$ENV_FILE" "DASHBOARD_BIND_IP" "${DASHBOARD_BIND_IP:-0.0.0.0}"
 upsert_env_var "$ENV_FILE" "TZ" "$TZ_VAL"
 upsert_env_var "$ENV_FILE" "PUID" "$PUID"
 upsert_env_var "$ENV_FILE" "PGID" "$PGID"
@@ -206,7 +202,7 @@ for child in "${CHILDREN_ARR[@]:-}"; do
   esac
 done
 
-"${ROOT_DIR}/scripts/render-homepage.sh"
+"${ROOT_DIR}/scripts/render-dashboard.sh"
 
 if [[ "$SKIP_UP" -eq 0 ]]; then
   ensure_docker_running 1
@@ -224,13 +220,13 @@ if [[ "$SKIP_UP" -eq 0 ]]; then
       docker network create --driver bridge --subnet "${HOMELAB_SUBNET}" homelab_net
     fi
   fi
-  "${DOCKER_COMPOSE_CMD[@]}" --env-file "$ENV_FILE" -f "${ROOT_DIR}/generated/compose.homelab.yml" up -d
+  "${DOCKER_COMPOSE_CMD[@]}" --env-file "$ENV_FILE" -f "${ROOT_DIR}/generated/compose.homelab.yml" up -d --build
 
   echo ""
   echo "=== my-home-server Installation Complete ==="
-  echo "Dashboard (localhost): http://localhost:${HOMEPAGE_PORT}"
+  echo "Dashboard (localhost): http://localhost:${DASHBOARD_PORT}"
   if [[ "$HOST_IP" != "localhost" && "$HOST_IP" != "127.0.0.1" ]]; then
-    echo "Dashboard (Home Wi-Fi): http://${HOST_IP}:${HOMEPAGE_PORT}"
+    echo "Dashboard (Home Wi-Fi): http://${HOST_IP}:${DASHBOARD_PORT}"
   fi
   if [[ "$USE_CADDY" -eq 1 ]]; then
     echo "Dashboard (Caddy):      http://home.${HOMELAB_DOMAIN}"

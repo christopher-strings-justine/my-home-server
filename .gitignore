@@ -2,13 +2,15 @@
 **/.env
 children/
 generated/
-homepage/config/logs/
+dashboard/config/
 services/pihole/etc-pihole/
 services/pihole/etc-dnsmasq.d/
 services/scrutiny/config/
 services/scrutiny/influxdb/
 *.log
 *.manifest
+*.pyc
+__pycache__/
 .DS_Store
 
 advanced.conf

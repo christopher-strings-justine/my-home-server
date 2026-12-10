@@ -2,18 +2,18 @@
 
 ## What This Repo Is
 
-`my-home-server` is the **parent control center and dashboard** (powered by [Homepage](https://gethomepage.dev/)) for your self-hosted homelab stack.
+`my-home-server` is the **parent control center and custom dashboard** for your self-hosted homelab stack.
 
 When you run `./install.sh`, it:
 - Automatically checks/installs `git`, `docker`, and `docker compose` (on `apt`, `pacman`, `dnf`, or `zypper` Linux distros) and starts the Docker daemon if `/var/run/docker.sock` is not running yet.
 - Configures a shared Docker bridge network (`homelab_net`, default IP range `172.28.0.0/24`) so all selected services share one subnet.
 - Clones/updates your selected child repositories (`Dionysus` for Jellyfin, `medusa` for Navidrome, and optionally `net-butler` for Caddy) using each child's `install-parent.sh`.
 - Optionally configures integrated **Pi-hole** and **Scrutiny** S.M.A.R.T. drive telemetry.
-- Automatically generates Homepage's configuration to show:
-  - **Docker container health & live stats** (status, CPU, RAM, RX/TX network traffic).
-  - **Network health** (`siteMonitor` HTTP reachability and `ping` checks).
-  - **Storage drive health** (`resources.disk` bars for `/` plus every child's mounted disk path bind-mounted read-only into `/mnt/drives/*`).
-  - **Direct links to each child's native settings/admin panel** (`http://localhost:<PORT>/<settings>` when `net-butler` is skipped, or `http://<service>.<domain>/<settings>` when `net-butler` is enabled).
+- Automatically builds and configures the custom `my-home-server` dashboard (`dashboard/`) to show:
+  - **Docker container health & live stats** via `/var/run/docker.sock` (status, health, CPU %, RAM, RX/TX network traffic).
+  - **Network health** (direct HTTP/TCP reachability and response latency in ms to each active service's `INTERNAL_URL`).
+  - **Storage drive health** (live `os.statvfs` capacity, used/free, and percentage bars for `/` plus every child's mounted disk path bind-mounted read-only into `/mnt/drives/*`).
+  - **Direct links to each child's native settings/admin panel** (adapted cleanly for `localhost`, `<HOST_IP>`, or `http://<service>.<domain>/<settings>` when `net-butler` is enabled).
 
 Works on Linux from **`bash`, `zsh`, or `fish`** (`#!/usr/bin/env bash`).
 
@@ -50,7 +50,7 @@ Ports (`3000`, `8080`, `8096`, `4533`, `80`/`443`, `8086`), `PUID`/`PGID`, timez
 ### 2. Minimal Per-Child Prompts
 
 - **Pi-hole**: `Pi-hole web admin password [default: auto-generated]` — type a password or press `Enter` to auto-generate.
-- **Dionysus (Jellyfin)**: `Media mount disk path [default: ./media]` — enter your movies/TV mount path (also monitored in Homepage storage health).
+- **Dionysus (Jellyfin)**: `Media mount disk path [default: ./media]` — enter your movies/TV mount path (also monitored in dashboard storage health).
 - **medusa (Navidrome)**: `Music library directory or mount path [default: ./music]` and `Playlists directory path [default: ./playlists]`.
 - **net-butler & Scrutiny**: No extra prompts (uses default ports and auto-created config directories).
 - **Missing custom mount directory**: `Directory '...' does not exist. Create it? [Y/n]` — press `Enter` (`Y`) to create it or `n` to abort and fix a typo.
@@ -67,7 +67,7 @@ Ports (`3000`, `8080`, `8096`, `4533`, `80`/`443`, `8086`), `PUID`/`PGID`, timez
 
 ## Advanced Configuration (`advanced.conf`)
 
-On first run, `./install.sh` copies `advanced.conf.example` to `advanced.conf` (git-ignored). To customize ports (`3000`, `8080`, `8096`, `4533`, `80`/`443`), `HOMELAB_SUBNET`, `TZ`, `PUID`/`PGID`, internal config directories, or Homepage widget credentials:
+On first run, `./install.sh` copies `advanced.conf.example` to `advanced.conf` (git-ignored). To customize ports (`3000`, `8080`, `8096`, `4533`, `80`/`443`), `HOMELAB_SUBNET`, `TZ`, `PUID`/`PGID`, or internal config directories:
 
 ```sh
 nano advanced.conf

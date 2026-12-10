@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>my-home-server</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon" id="brand-icon" aria-hidden="true"></span>
+        <div>
+          <h1 id="page-title">my-home-server</h1>
+          <p class="subtitle" id="host-subtitle">Control Center</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <div class="pill" id="docker-pill">
+          <span class="pill-icon" id="docker-pill-icon" aria-hidden="true"></span>
+          <span id="docker-pill-text">Checking Docker</span>
+        </div>
+        <div class="pill muted" id="updated-pill">
+          <span class="pill-icon" id="updated-pill-icon" aria-hidden="true"></span>
+          <span id="updated-text">Loading</span>
+        </div>
+        <button class="btn-icon" id="refresh-btn" type="button" title="Refresh status">
+          <span class="btn-svg" id="refresh-icon" aria-hidden="true"></span>
+          <span>Refresh</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="content">
+      <section class="section" aria-labelledby="storage-heading">
+        <div class="section-header">
+          <div class="section-title">
+            <span class="section-icon" id="storage-section-icon" aria-hidden="true"></span>
+            <h2 id="storage-heading">System &amp; Storage Drive Health</h2>
+          </div>
+          <div class="system-summary" id="system-summary"></div>
+        </div>
+        <div class="disk-grid" id="disk-grid"></div>
+      </section>
+
+      <section class="section" aria-labelledby="services-heading">
+        <div class="section-header">
+          <div class="section-title">
+            <span class="section-icon" id="services-section-icon" aria-hidden="true"></span>
+            <h2 id="services-heading">Active Services</h2>
+          </div>
+        </div>
+        <div id="service-groups" class="service-groups"></div>
+      </section>
+    </main>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

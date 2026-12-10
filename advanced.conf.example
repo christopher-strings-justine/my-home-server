@@ -17,9 +17,9 @@
 # HOMELAB_SUBNET="172.28.0.0/24"
 
 # --- Ports & Bind Addresses ---------------------------------------------------
-# Homepage dashboard host port and bind IP (0.0.0.0 allows localhost + Wi-Fi).
-# HOMEPAGE_PORT="3000"
-# HOMEPAGE_BIND_IP="0.0.0.0"
+# Dashboard host port and bind IP (0.0.0.0 allows localhost + Wi-Fi).
+# DASHBOARD_PORT="3000"
+# DASHBOARD_BIND_IP="0.0.0.0"
 
 # --- Permissions & Timezone ---------------------------------------------------
 # Container timezone and UID/GID ownership (defaults to host timezone & current user).
@@ -32,11 +32,3 @@
 # PIHOLE_ETC_DIR="./services/pihole/etc-pihole"
 # PIHOLE_DNSMASQ_DIR="./services/pihole/etc-dnsmasq.d"
 # NETBUTLER_DATA_DIR="./children/net-butler/caddy_data"
-
-# --- Homepage Widget Credentials (Optional) -----------------------------------
-# Add API tokens or credentials in `.env` (or uncomment here) to enable live
-# Homepage widget telemetry for Pi-hole, Jellyfin, and Navidrome.
-# HOMEPAGE_VAR_PIHOLE_KEY=""
-# HOMEPAGE_VAR_JELLYFIN_KEY=""
-# HOMEPAGE_VAR_NAVIDROME_USER=""
-# HOMEPAGE_VAR_NAVIDROME_PASSWORD=""
