@@ -36,8 +36,7 @@ done
 
 if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
   if [[ -z "$PASSWORD" ]]; then
-    read -r -s -p "Pi-hole web admin password [default: auto-generated]: " PASSWORD
-    echo
+    PASSWORD="$(prompt_password_confirm "Pi-hole web admin password")"
   fi
 fi
 

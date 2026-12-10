@@ -215,5 +215,14 @@ docker compose --env-file "$ENV_FILE" -f "${ROOT_DIR}/generated/compose.homelab.
 echo "Validated ${ROOT_DIR}/generated/compose.homelab.yml"
 
 if [[ "$SKIP_UP" -eq 0 ]]; then
+  if [[ "${DOCKER_COMPOSE_CMD[0]}" == "sudo" ]]; then
+    if ! sudo docker network inspect homelab_net >/dev/null 2>&1; then
+      sudo docker network create --driver bridge --subnet "${HOMELAB_SUBNET}" homelab_net
+    fi
+  else
+    if ! docker network inspect homelab_net >/dev/null 2>&1; then
+      docker network create --driver bridge --subnet "${HOMELAB_SUBNET}" homelab_net
+    fi
+  fi
   "${DOCKER_COMPOSE_CMD[@]}" --env-file "$ENV_FILE" -f "${ROOT_DIR}/generated/compose.homelab.yml" up -d
 fi

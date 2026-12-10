@@ -121,8 +121,22 @@ assert_not_contains "$ROOT_DIR/homepage/config/services.yaml" "😎"
 svc_count="$(grep -c "container: jellyfin" "$ROOT_DIR/homepage/config/services.yaml")"
 [[ "$svc_count" -eq 1 ]] || { echo "FAIL: duplicate jellyfin entry ($svc_count)" >&2; exit 1; }
 
-echo "[5/5] Testing standalone Pi-hole compose validation..."
+echo "[5/5] Testing standalone Pi-hole compose validation & password confirmation..."
 "$ROOT_DIR/services/pihole/install.sh" --non-interactive --skip-up --etc-dir "$TMP_BASE/pihole-etc" --dnsmasq-dir "$TMP_BASE/pihole-dnsmasq" --port 8080 --tz UTC
 docker compose --env-file "$ROOT_DIR/services/pihole/.env" -f "$ROOT_DIR/services/pihole/docker-compose.yml" config -q
+assert_contains "$ROOT_DIR/install.sh" "docker network create --driver bridge --subnet"
+
+pw_result="$(
+  bash -c '
+    source "'"$ROOT_DIR"'/lib/common.sh"
+    prompt_password_confirm "Test password"
+  ' <<'EOF'
+firstpass
+wrongpass
+secret123
+secret123
+EOF
+)"
+[[ "$pw_result" == "secret123" ]] || { echo "FAIL: password confirm mismatch (got '$pw_result')" >&2; exit 1; }
 
 echo "ALL CONTROL CENTER TESTS PASSED"

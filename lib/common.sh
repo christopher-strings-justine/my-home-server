@@ -94,6 +94,27 @@ prompt_yes_no() {
   fi
 }
 
+prompt_password_confirm() {
+  local prompt="$1"
+  local p1=""
+  local p2=""
+  while true; do
+    read -r -s -p "$prompt [default: auto-generated]: " p1
+    echo >&2
+    if [[ -z "$p1" ]]; then
+      printf '%s' ""
+      return 0
+    fi
+    read -r -s -p "Re-enter password to confirm: " p2
+    echo >&2
+    if [[ "$p1" == "$p2" ]]; then
+      printf '%s' "$p1"
+      return 0
+    fi
+    echo "Passwords do not match. Please try again." >&2
+  done
+}
+
 DOCKER_COMPOSE_CMD=(docker compose)
 
 ensure_dependencies() {
