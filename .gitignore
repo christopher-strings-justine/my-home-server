@@ -10,3 +10,5 @@ services/scrutiny/influxdb/
 *.log
 *.manifest
 .DS_Store
+
+advanced.conf

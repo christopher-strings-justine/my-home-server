@@ -62,3 +62,16 @@ Ports (`3000`, `8080`, `8096`, `4533`, `80`/`443`, `8086`), `PUID`/`PGID`, timez
 ```sh
 ./tests/test_control_center.sh
 ```
+
+---
+
+## Advanced Configuration (`advanced.conf`)
+
+On first run, `./install.sh` copies `advanced.conf.example` to `advanced.conf` (git-ignored). To customize ports (`3000`, `8080`, `8096`, `4533`, `80`/`443`), `HOMELAB_SUBNET`, `TZ`, `PUID`/`PGID`, internal config directories, or Homepage widget credentials:
+
+```sh
+nano advanced.conf
+./install.sh
+```
+
+See [advanced.conf.example](./advanced.conf.example) for full documentation of every option. CLI flags always take precedence over `advanced.conf`.

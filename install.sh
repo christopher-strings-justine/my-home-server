@@ -25,6 +25,14 @@ PIHOLE_ETC_DIR=""
 PIHOLE_DNSMASQ_DIR=""
 NETBUTLER_DATA_DIR=""
 
+if [[ ! -f "${ROOT_DIR}/advanced.conf" && -f "${ROOT_DIR}/advanced.conf.example" ]]; then
+  cp "${ROOT_DIR}/advanced.conf.example" "${ROOT_DIR}/advanced.conf"
+fi
+if [[ -f "${ROOT_DIR}/advanced.conf" ]]; then
+  # shellcheck disable=SC1091
+  source "${ROOT_DIR}/advanced.conf"
+fi
+
 usage() {
   cat <<'EOF'
 Usage: ./install.sh [OPTIONS]
