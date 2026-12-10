@@ -75,3 +75,25 @@ nano advanced.conf
 ```
 
 See [advanced.conf.example](./advanced.conf.example) for full documentation of every option. CLI flags always take precedence over `advanced.conf`.
+
+---
+
+## Stopping & Uninstalling
+
+### Stop Containers (`./stop.sh`)
+
+```sh
+./stop.sh              # Interactive menu: Stop ALL or one specific app
+./stop.sh --all        # Stop every container in the stack
+./stop.sh jellyfin     # Stop only Jellyfin (or pihole, navidrome, caddy, scrutiny)
+```
+
+### Uninstall Apps (`./uninstall.sh`)
+
+External media/music drives (such as `/mnt/mydrive` or `~/Music`) are **never deleted**.
+
+```sh
+./uninstall.sh         # Interactive menu: Remove one app or full uninstall
+./uninstall.sh dionysus # Remove only Dionysus/Jellyfin and update the dashboard
+./uninstall.sh --all   # Remove all containers, homelab_net, and generated configs
+```

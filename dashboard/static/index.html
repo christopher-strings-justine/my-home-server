@@ -26,7 +26,7 @@
           <span class="pill-icon" id="updated-pill-icon" aria-hidden="true"></span>
           <span id="updated-text">Loading</span>
         </div>
-        <button class="btn-icon" id="theme-btn" type="button" title="Toggle light or dark theme" aria-label="Toggle theme">
+        <button class="btn-icon" id="theme-btn" type="button" title="Switch light or dark theme" aria-label="Toggle theme">
           <span class="btn-svg" id="theme-icon" aria-hidden="true"></span>
           <span id="theme-label">Light</span>
         </button>
@@ -42,39 +42,49 @@
           <span class="btn-svg" id="refresh-icon" aria-hidden="true"></span>
           <span>Refresh</span>
         </button>
+        <button class="btn-danger" id="stop-all-btn" type="button" title="Stop all child containers">
+          <span class="btn-svg" id="stop-all-icon" aria-hidden="true"></span>
+          <span>Stop All</span>
+        </button>
       </div>
     </header>
+
+    <section class="hero-banner" id="hero-banner">
+      <div class="hero-copy">
+        <h2 id="hero-headline">Welcome to your Home Server</h2>
+        <p id="hero-subtext">Checking your apps, storage drives, and network connections...</p>
+      </div>
+      <div class="overview-strip" id="overview-strip" aria-label="Cluster summary"></div>
+    </section>
 
     <aside class="guide-banner" id="beginner-guide" hidden>
       <div class="guide-grid">
         <div class="guide-item">
           <strong>1. Health First</strong>
-          <span>Any stopped, unhealthy, or unreachable service automatically moves to the top of the list so you spot issues right away.</span>
+          <span>Any stopped or unreachable app automatically moves to the top so you spot issues right away.</span>
         </div>
         <div class="guide-item">
-          <strong>2. Storage Drives</strong>
-          <span>Shows free space on your server root and every mounted media/app drive. Keep drives under 90% used.</span>
+          <strong>2. App Controls</strong>
+          <span>Use Start, Stop, or Restart directly on any card, or use Stop All in the top bar.</span>
         </div>
         <div class="guide-item">
-          <strong>3. Open Settings</strong>
-          <span>Click <em>Open Settings</em> on any card to jump straight to that app's admin panel from this computer or your home Wi-Fi.</span>
+          <strong>3. Open App</strong>
+          <span>Click <em>Open App</em> to jump straight to Jellyfin, Navidrome, Pi-hole, or Scrutiny from any Wi-Fi device.</span>
         </div>
       </div>
     </aside>
-
-    <section class="overview-strip" id="overview-strip" aria-label="Cluster summary"></section>
 
     <main class="content">
       <section class="section" aria-labelledby="services-heading">
         <div class="section-header">
           <div class="section-title">
             <span class="section-icon" id="services-section-icon" aria-hidden="true"></span>
-            <h2 id="services-heading">Your Apps &amp; Services</h2>
-            <span class="section-hint" id="services-hint">Unhealthy services appear first</span>
+            <h2 id="services-heading">Your Apps</h2>
+            <span class="section-hint" id="services-hint">Unhealthy apps appear first</span>
           </div>
           <label class="search-box" for="service-filter">
             <span class="inline-icon" id="search-icon" aria-hidden="true"></span>
-            <input id="service-filter" type="search" placeholder="Filter apps ( / )" autocomplete="off" />
+            <input id="service-filter" type="search" placeholder="Search apps ( / )" autocomplete="off" />
           </label>
         </div>
         <div id="service-groups" class="service-grid"></div>

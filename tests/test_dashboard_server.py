@@ -74,8 +74,10 @@ class _MockUnixDockerServer:
             with conn:
                 req = conn.recv(4096).decode("utf-8", errors="ignore")
                 first_line = req.splitlines()[0] if req else ""
-                path = first_line.split(" ")[1] if len(first_line.split(" ")) > 1 else "/"
-                status, body = self._route(path)
+                parts = first_line.split(" ")
+                method = parts[0] if len(parts) > 0 else "GET"
+                path = parts[1] if len(parts) > 1 else "/"
+                status, body = self._route(path, method=method)
                 if isinstance(body, bytes):
                     payload = body
                     ctype = "text/plain"
@@ -91,7 +93,11 @@ class _MockUnixDockerServer:
                 conn.sendall(resp)
 
     @staticmethod
-    def _route(path: str) -> tuple[int, object]:
+    def _route(path: str, method: str = "GET") -> tuple[int, object]:
+        if method == "POST" and path.startswith("/containers/") and path.endswith(("/start", "/stop", "/restart")):
+            if "/jellyfin/" in path:
+                return 204, b""
+            return 404, {"message": "No such container"}
         if path == "/_ping":
             return 200, b"OK"
         if path == "/containers/jellyfin/json":
@@ -327,6 +333,27 @@ class DashboardServerTests(unittest.TestCase):
                     self.assertEqual(svcs["stopped"]["docker"]["state"], "exited")
                     self.assertFalse(svcs["stopped"]["probe"]["reachable"])
                     self.assertEqual(svcs["missing"]["docker"]["state"], "not_found")
+
+                # Test individual container control API (POST /api/containers/<name>/<action>)
+                post_req = urllib.request.Request(
+                    f"http://127.0.0.1:{http_port}/api/containers/jellyfin/stop",
+                    data=b"",
+                    method="POST",
+                )
+                with _opener.open(post_req) as resp:
+                    ctrl = json.loads(resp.read())
+                    self.assertTrue(ctrl["ok"])
+                    self.assertEqual(ctrl["container"], "jellyfin")
+                    self.assertEqual(ctrl["action"], "stop")
+
+                bad_req = urllib.request.Request(
+                    f"http://127.0.0.1:{http_port}/api/containers/unknown_xyz/stop",
+                    data=b"",
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as bad_ctx:
+                    _opener.open(bad_req)
+                self.assertEqual(bad_ctx.exception.code, 404)
 
                 with self.assertRaises(urllib.error.HTTPError) as ctx:
                     _opener.open(f"http://127.0.0.1:{http_port}/static/../server.py")

@@ -62,6 +62,28 @@ class DockerClient:
         finally:
             conn.close()
 
+    def _post_empty(self, path: str) -> tuple[int, str]:
+        conn = UnixHTTPConnection(self.socket_path, timeout=max(self.timeout, 15.0))
+        try:
+            conn.request("POST", path, headers={"Host": "localhost", "Content-Length": "0"})
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8", errors="replace").strip()
+            return resp.status, raw
+        finally:
+            conn.close()
+
+    def control_container(self, container_name: str, action: str) -> tuple[bool, str]:
+        if action not in ("start", "stop", "restart"):
+            return False, f"Unsupported action: {action}"
+        quoted = urllib.parse.quote(container_name, safe="")
+        try:
+            status, body = self._post_empty(f"/containers/{quoted}/{action}")
+            if status in (200, 204, 304):
+                return True, body or f"{action} ok"
+            return False, body or f"Docker returned HTTP {status}"
+        except Exception as exc:  # noqa: BLE001
+            return False, str(exc)
+
     def _get_json(self, path: str) -> tuple[int, Any]:
         status, raw = self._get_raw(path)
         if not raw:
@@ -603,6 +625,53 @@ def make_handler(
                     self._send_json(403, {"error": "Forbidden"})
                     return
                 self._send_file(candidate)
+                return
+
+            self._send_json(404, {"error": "Not found"})
+
+        def do_POST(self) -> None:  # noqa: N802
+            parsed = urllib.parse.urlparse(self.path)
+            parts = [p for p in parsed.path.split("/") if p]
+
+            # Consume any optional request body
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 0:
+                self.rfile.read(length)
+
+            cfg = load_config(config_path)
+            allowed_containers = {
+                svc.get("container_name")
+                for svc in cfg.get("services") or []
+                if svc.get("container_name")
+            }
+            client = DockerClient(docker_socket)
+
+            if len(parts) == 4 and parts[0] == "api" and parts[1] == "containers":
+                cname = urllib.parse.unquote(parts[2])
+                action = parts[3]
+                if action not in ("start", "stop", "restart"):
+                    self._send_json(400, {"error": "Invalid action"})
+                    return
+                if cname not in allowed_containers:
+                    self._send_json(404, {"error": f"Unknown container: {cname}"})
+                    return
+                ok, msg = client.control_container(cname, action)
+                self._send_json(200 if ok else 502, {"ok": ok, "container": cname, "action": action, "message": msg})
+                return
+
+            if len(parts) == 3 and parts[0] == "api" and parts[1] == "stack":
+                action = parts[2]
+                if action not in ("start", "stop", "restart"):
+                    self._send_json(400, {"error": "Invalid stack action"})
+                    return
+                results = []
+                all_ok = True
+                for cname in sorted(allowed_containers):
+                    ok, msg = client.control_container(cname, action)
+                    if not ok:
+                        all_ok = False
+                    results.append({"container": cname, "ok": ok, "message": msg})
+                self._send_json(200 if all_ok else 502, {"ok": all_ok, "action": action, "results": results})
                 return
 
             self._send_json(404, {"error": "Not found"})

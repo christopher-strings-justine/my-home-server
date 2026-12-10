@@ -20,11 +20,21 @@ const MATERIAL_ICONS = {
   search: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>',
   pause: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>',
   play_arrow: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h12v12H6z"/></svg>',
+  restart_alt: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/></svg>',
   content_copy: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>',
   help: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17h-2v-2h2v2zm2.07-7.75l-.9.92C13.45 12.9 13 13.5 13 15h-2v-.5c0-1.1.45-2.1 1.17-2.83l1.24-1.26c.37-.36.59-.86.59-1.41 0-1.1-.9-2-2-2s-2 .9-2 2H8c0-2.21 1.79-4 4-4s4 1.79 4 4c0 .88-.36 1.68-.93 2.25z"/></svg>',
   light_mode: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0a.996.996 0 0 0 0-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z"/></svg>',
   dark_mode: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>'
+};
+
+const FRIENDLY_LABELS = {
+  dionysus: { subtitle: "Movies & Shows", tone: "tone-media" },
+  medusa: { subtitle: "Music Streaming", tone: "tone-music" },
+  pihole: { subtitle: "Ad Blocker & DNS", tone: "tone-dns" },
+  "net-butler": { subtitle: "Web Addresses & Proxy", tone: "tone-proxy" },
+  scrutiny: { subtitle: "Disk Health Monitor", tone: "tone-storage" }
 };
 
 let lastData = null;
@@ -82,12 +92,12 @@ function getServicePriority(svc) {
   const health = docker.health || "unknown";
 
   if (state !== "running" || health === "unhealthy" || !probe.reachable) {
-    return 0; // Unhealthy or unreachable -> always top
+    return 0;
   }
   if (health === "starting") {
-    return 1; // Starting -> second
+    return 1;
   }
-  return 2; // Healthy & reachable
+  return 2;
 }
 
 function getDockerBadge(svc) {
@@ -98,12 +108,15 @@ function getDockerBadge(svc) {
 
   if (state === "running" && (health === "healthy" || health === "none" || health === "unknown")) {
     if (!probe.reachable) {
-      return { cls: "warn", icon: "warning", text: "Unreachable" };
+      return { cls: "warn", icon: "warning", text: "Not Responding" };
     }
     return { cls: "ok", icon: "check_circle", text: health === "healthy" ? "Healthy" : "Running" };
   }
   if (state === "running" && health === "starting") {
     return { cls: "warn", icon: "warning", text: "Starting" };
+  }
+  if (state === "exited" || state === "dead") {
+    return { cls: "err", icon: "error", text: "Stopped" };
   }
   if (state === "unavailable" || state === "not_found") {
     return { cls: "err", icon: "error", text: state === "not_found" ? "Not Created" : "Docker Error" };
@@ -128,6 +141,7 @@ function initStaticIcons() {
   document.getElementById("refresh-icon").innerHTML = iconHtml("refresh");
   document.getElementById("pause-icon").innerHTML = iconHtml("pause");
   document.getElementById("guide-icon").innerHTML = iconHtml("help");
+  document.getElementById("stop-all-icon").innerHTML = iconHtml("stop");
   document.getElementById("updated-pill-icon").innerHTML = iconHtml("schedule");
   document.getElementById("storage-section-icon").innerHTML = iconHtml("storage");
   document.getElementById("services-section-icon").innerHTML = iconHtml("apps");
@@ -147,22 +161,35 @@ function renderOverviewStrip(data) {
   const healthyDisks = disks.filter((d) => d.available && Number(d.used_percent || 0) < 90).length;
   const attentionCount = services.filter((s) => getServicePriority(s) === 0).length;
 
+  const heroHeadline = document.getElementById("hero-headline");
+  const heroSubtext = document.getElementById("hero-subtext");
+  if (services.length === 0) {
+    heroHeadline.textContent = "Welcome to your Home Server";
+    heroSubtext.textContent = "No apps are installed yet. Run ./install.sh to add Jellyfin, Navidrome, or Pi-hole.";
+  } else if (attentionCount === 0) {
+    heroHeadline.textContent = `All ${services.length} apps are running smoothly`;
+    heroSubtext.textContent = "Everything is healthy and ready to use on this computer or over your home Wi-Fi.";
+  } else {
+    heroHeadline.textContent = `${attentionCount} app${attentionCount > 1 ? "s" : ""} need attention`;
+    heroSubtext.textContent = "Stopped or unreachable apps are placed first below so you can start or restart them in one click.";
+  }
+
   const strip = document.getElementById("overview-strip");
   strip.innerHTML = [
     {
-      label: "Overall Status",
-      value: attentionCount === 0 ? "All Healthy" : `${attentionCount} Need Attention`,
+      label: "Overall Health",
+      value: attentionCount === 0 ? "All Good" : `${attentionCount} Attention`,
       icon: attentionCount === 0 ? "check_circle" : "warning",
       cls: attentionCount === 0 ? "ok" : "err"
     },
     {
-      label: "Containers Online",
+      label: "Apps Running",
       value: `${runningCount} / ${services.length}`,
       icon: "apps",
       cls: runningCount === services.length ? "ok" : "warn"
     },
     {
-      label: "Apps Reachable",
+      label: "Reachable",
       value: `${reachableCount} / ${services.length}`,
       icon: "network_check",
       cls: reachableCount === services.length ? "ok" : "warn"
@@ -236,7 +263,6 @@ function renderServices(data) {
   const hint = document.getElementById("services-hint");
   const allServices = (data.services || []).slice();
 
-  // Sort unhealthy / unreachable containers automatically to the top
   allServices.sort((a, b) => {
     const diff = getServicePriority(a) - getServicePriority(b);
     if (diff !== 0) return diff;
@@ -245,7 +271,7 @@ function renderServices(data) {
 
   const attentionCount = allServices.filter((s) => getServicePriority(s) === 0).length;
   hint.textContent = attentionCount > 0
-    ? `${attentionCount} unhealthy/offline shown first`
+    ? `${attentionCount} unhealthy/stopped shown first`
     : "All apps healthy";
 
   const q = filterQuery.trim().toLowerCase();
@@ -269,22 +295,27 @@ function renderServices(data) {
       const badge = getDockerBadge(svc);
       const priority = getServicePriority(svc);
       const href = resolveServiceHref(svc, data);
+      const meta = FRIENDLY_LABELS[svc.id] || { subtitle: svc.description || svc.id, tone: "" };
+      const cpuPct = Math.min(100, Math.max(0, Number(docker.cpu_percent || 0)));
+      const memPct = Math.min(100, Math.max(0, Number(docker.mem_percent || 0)));
+      const isRunning = docker.state === "running";
+      const cname = svc.container_name || svc.id;
       const probeText = probe.reachable
         ? probe.latency_ms !== null && probe.latency_ms !== undefined
           ? `Online · ${probe.latency_ms}ms`
           : "Online"
         : probe.error
-          ? "Unreachable"
+          ? "Offline"
           : "Offline";
 
       return `
         <article class="service-card ${priority === 0 ? "needs-attention" : ""}">
           <div class="service-head">
             <div class="service-identity">
-              <span class="service-icon">${iconHtml(svc.icon || "apps")}</span>
+              <span class="service-icon ${meta.tone}">${iconHtml(svc.icon || "apps")}</span>
               <div>
                 <h3 class="service-name">${escapeHtml(svc.name)}</h3>
-                <p class="service-desc">${escapeHtml(svc.description || svc.id)}</p>
+                <p class="service-desc">${escapeHtml(meta.subtitle)}</p>
               </div>
             </div>
             <span class="status-badge ${badge.cls}" title="${escapeHtml(docker.status_text || "")}">
@@ -296,26 +327,34 @@ function renderServices(data) {
           <div class="metrics-grid">
             <div class="metric-box">
               <div class="metric-label">${iconHtml("speed")}<span>CPU</span></div>
-              <div class="metric-value">${escapeHtml((docker.cpu_percent ?? 0).toFixed ? docker.cpu_percent.toFixed(1) : docker.cpu_percent ?? 0)}%</div>
+              <div class="metric-value">${escapeHtml(cpuPct.toFixed(1))}%</div>
+              <div class="mini-bar"><div class="mini-bar-fill" style="width: ${cpuPct}%"></div></div>
             </div>
             <div class="metric-box">
               <div class="metric-label">${iconHtml("memory")}<span>Memory</span></div>
               <div class="metric-value">${escapeHtml(formatBytes(docker.mem_used_bytes))}</div>
+              <div class="mini-bar"><div class="mini-bar-fill" style="width: ${memPct}%"></div></div>
             </div>
             <div class="metric-box" title="${escapeHtml(probe.error || "")}">
               <div class="metric-label">${iconHtml("network_check")}<span>Network</span></div>
               <div class="metric-value">${escapeHtml(probeText)}</div>
+              <div class="mini-bar"><div class="mini-bar-fill" style="width: ${probe.reachable ? 100 : 0}%"></div></div>
             </div>
           </div>
 
           <div class="service-footer">
-            <span class="group-tag">${escapeHtml(svc.group || "Service")} · ${escapeHtml(svc.container_name || svc.id)}</span>
+            <div class="ctrl-group">
+              ${
+                isRunning
+                  ? `<button class="btn-ctrl stop" type="button" data-container="${escapeHtml(cname)}" data-action="stop" title="Stop ${escapeHtml(svc.name)}" aria-label="Stop ${escapeHtml(svc.name)}">${iconHtml("stop")}</button>`
+                  : `<button class="btn-ctrl start" type="button" data-container="${escapeHtml(cname)}" data-action="start" title="Start ${escapeHtml(svc.name)}" aria-label="Start ${escapeHtml(svc.name)}">${iconHtml("play_arrow")}</button>`
+              }
+              <button class="btn-ctrl" type="button" data-container="${escapeHtml(cname)}" data-action="restart" title="Restart ${escapeHtml(svc.name)}" aria-label="Restart ${escapeHtml(svc.name)}">${iconHtml("restart_alt")}</button>
+              <button class="btn-ctrl" type="button" data-copy-url="${escapeHtml(href)}" title="Copy App Link" aria-label="Copy ${escapeHtml(svc.name)} URL">${iconHtml("content_copy")}</button>
+            </div>
             <div class="card-actions">
-              <button class="btn-copy" type="button" data-copy-url="${escapeHtml(href)}" title="Copy URL" aria-label="Copy ${escapeHtml(svc.name)} URL">
-                ${iconHtml("content_copy")}
-              </button>
               <a class="btn-open" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">
-                <span>Open Settings</span>
+                <span>Open App</span>
                 ${iconHtml("open_in_new")}
               </a>
             </div>
@@ -324,6 +363,23 @@ function renderServices(data) {
       `;
     })
     .join("");
+}
+
+async function controlContainer(cname, action, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const resp = await fetch(`/api/containers/${encodeURIComponent(cname)}/${action}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" }
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      alert(err.message || err.error || `Failed to ${action} ${cname}`);
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+    await refreshStatus();
+  }
 }
 
 async function refreshStatus() {
@@ -340,8 +396,8 @@ async function refreshStatus() {
 
     document.getElementById("page-title").textContent = data.title || "my-home-server";
     document.getElementById("host-subtitle").textContent = data.use_caddy
-      ? `Home Server Control Center · ${data.domain}`
-      : `Home Server Control Center · ${window.location.host}`;
+      ? `Home Server · ${data.domain}`
+      : `Home Server · ${window.location.host}`;
 
     if (data.docker_available) {
       pill.className = "pill ok";
@@ -378,6 +434,18 @@ document.getElementById("theme-btn").addEventListener("click", () => {
 
 document.getElementById("refresh-btn").addEventListener("click", refreshStatus);
 
+document.getElementById("stop-all-btn").addEventListener("click", async () => {
+  if (!confirm("Stop all running child apps? (Your files and settings stay safe.)")) return;
+  const btn = document.getElementById("stop-all-btn");
+  btn.disabled = true;
+  try {
+    await fetch("/api/stack/stop", { method: "POST" });
+  } finally {
+    btn.disabled = false;
+    await refreshStatus();
+  }
+});
+
 document.getElementById("guide-btn").addEventListener("click", () => {
   const btn = document.getElementById("guide-btn");
   const guide = document.getElementById("beginner-guide");
@@ -404,18 +472,25 @@ document.getElementById("service-filter").addEventListener("input", (e) => {
 });
 
 document.getElementById("service-groups").addEventListener("click", async (e) => {
-  const btn = e.target.closest(".btn-copy");
-  if (!btn) return;
-  const url = btn.getAttribute("data-copy-url");
-  if (!url) return;
-  try {
-    await navigator.clipboard.writeText(url);
-    btn.innerHTML = iconHtml("check");
-    setTimeout(() => {
-      btn.innerHTML = iconHtml("content_copy");
-    }, 1400);
-  } catch (_) {
-    // Clipboard unavailable on insecure context
+  const ctrlBtn = e.target.closest(".btn-ctrl[data-container]");
+  if (ctrlBtn) {
+    const cname = ctrlBtn.getAttribute("data-container");
+    const action = ctrlBtn.getAttribute("data-action");
+    if (cname && action) await controlContainer(cname, action, ctrlBtn);
+    return;
+  }
+
+  const copyBtn = e.target.closest(".btn-ctrl[data-copy-url]");
+  if (copyBtn) {
+    const url = copyBtn.getAttribute("data-copy-url");
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      copyBtn.innerHTML = iconHtml("check");
+      setTimeout(() => {
+        copyBtn.innerHTML = iconHtml("content_copy");
+      }, 1400);
+    } catch (_) {}
   }
 });
 

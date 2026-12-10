@@ -28,6 +28,8 @@ assert_not_contains() {
 echo "[1/6] Checking required scripts, bash syntax, and Python compilation..."
 for s in \
   "$ROOT_DIR/install.sh" \
+  "$ROOT_DIR/stop.sh" \
+  "$ROOT_DIR/uninstall.sh" \
   "$ROOT_DIR/scripts/render-dashboard.sh" \
   "$ROOT_DIR/services/pihole/install.sh" \
   "$ROOT_DIR/services/pihole/install-parent.sh" \
@@ -78,7 +80,7 @@ RESOLVED_COMPOSE="$(docker compose --env-file "$ROOT_DIR/.env" -f "$ROOT_DIR/gen
 printf '%s\n' "$RESOLVED_COMPOSE" | grep -Fq -- "172.28.0.0/24" || { echo "FAIL: subnet 172.28.0.0/24 missing from resolved compose" >&2; exit 1; }
 assert_contains "$ROOT_DIR/generated/compose.mounts.yml" "/mnt/drives/dionysus_0:ro"
 assert_contains "$ROOT_DIR/generated/compose.mounts.yml" "/mnt/drives/medusa_0:ro"
-assert_contains "$ROOT_DIR/dashboard/docker-compose.yml" "/var/run/docker.sock:/var/run/docker.sock:ro"
+assert_contains "$ROOT_DIR/dashboard/docker-compose.yml" "/var/run/docker.sock:/var/run/docker.sock"
 
 assert_contains "$ROOT_DIR/dashboard/config/services.json" "/mnt/drives/dionysus_0"
 assert_contains "$ROOT_DIR/dashboard/config/services.json" "/mnt/drives/medusa_0"
@@ -113,6 +115,12 @@ assert_contains "$ROOT_DIR/dashboard/config/services.json" "\"use_caddy\": false
 assert_contains "$ROOT_DIR/dashboard/config/services.json" "http://192.168.1.50:8096/web/#/dashboard"
 assert_contains "$ROOT_DIR/dashboard/config/services.json" "http://192.168.1.50:4533/app/#/settings"
 assert_contains "$ROOT_DIR/dashboard/config/services.json" "http://192.168.1.50:8080/admin"
+
+# Verify stop.sh & uninstall.sh dry-run modes (individual + complete)
+"$ROOT_DIR/stop.sh" --dry-run --all | grep -Fq "stop"
+"$ROOT_DIR/stop.sh" --dry-run dionysus | grep -Fq "stop jellyfin"
+"$ROOT_DIR/uninstall.sh" --dry-run --yes --all | grep -Fq "down --remove-orphans"
+"$ROOT_DIR/uninstall.sh" --dry-run --yes dionysus | grep -Fq "rm -sf jellyfin"
 
 echo "[5/6] Testing homepage removal, secret & emoji hygiene, and idempotency..."
 [[ ! -d "$ROOT_DIR/homepage" ]] || { echo "FAIL: obsolete homepage/ directory still exists" >&2; exit 1; }
