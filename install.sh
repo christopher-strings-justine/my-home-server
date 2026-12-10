@@ -225,4 +225,27 @@ if [[ "$SKIP_UP" -eq 0 ]]; then
     fi
   fi
   "${DOCKER_COMPOSE_CMD[@]}" --env-file "$ENV_FILE" -f "${ROOT_DIR}/generated/compose.homelab.yml" up -d
+
+  echo ""
+  echo "=== my-home-server Installation Complete ==="
+  echo "Dashboard (localhost): http://localhost:${HOMEPAGE_PORT}"
+  if [[ "$HOST_IP" != "localhost" && "$HOST_IP" != "127.0.0.1" ]]; then
+    echo "Dashboard (Home Wi-Fi): http://${HOST_IP}:${HOMEPAGE_PORT}"
+  fi
+  if [[ "$USE_CADDY" -eq 1 ]]; then
+    echo "Dashboard (Caddy):      http://home.${HOMELAB_DOMAIN}"
+  fi
+  for mf in "${MANIFEST_DIR}"/*.manifest; do
+    [[ -f "$mf" ]] || continue
+    unset CHILD_ID CHILD_NAME SETTINGS_PATH SUBDOMAIN HOST_PORT
+    # shellcheck disable=SC1090
+    source "$mf"
+    if [[ "$USE_CADDY" -eq 1 && "$CHILD_ID" != "net-butler" ]]; then
+      echo "  - ${CHILD_NAME}: http://${SUBDOMAIN}.${HOMELAB_DOMAIN}${SETTINGS_PATH}"
+    elif [[ "$USE_CADDY" -eq 1 && "$CHILD_ID" == "net-butler" ]]; then
+      echo "  - ${CHILD_NAME}: http://${SUBDOMAIN}.${HOMELAB_DOMAIN}/"
+    else
+      echo "  - ${CHILD_NAME}: http://${HOST_IP}:${HOST_PORT}${SETTINGS_PATH} (or http://localhost:${HOST_PORT}${SETTINGS_PATH})"
+    fi
+  done
 fi

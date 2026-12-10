@@ -62,4 +62,5 @@ echo "Wrote ${ENV_FILE}"
 if [[ "$SKIP_UP" -eq 0 ]]; then
   ensure_docker_running 0
   "${DOCKER_COMPOSE_CMD[@]}" --env-file "$ENV_FILE" -f "${SCRIPT_DIR}/docker-compose.yml" up -d
+  echo "Pi-hole is running: http://localhost:${PORT}/admin"
 fi
