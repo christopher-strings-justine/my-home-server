@@ -150,6 +150,8 @@ echo "[6/6] Testing standalone Pi-hole compose validation & password confirmatio
 "$ROOT_DIR/services/pihole/install.sh" --non-interactive --skip-up --etc-dir "$TMP_BASE/pihole-etc" --dnsmasq-dir "$TMP_BASE/pihole-dnsmasq" --port 8080 --tz UTC
 docker compose --env-file "$ROOT_DIR/services/pihole/.env" -f "$ROOT_DIR/services/pihole/docker-compose.yml" config -q
 assert_contains "$ROOT_DIR/install.sh" "docker network create --driver bridge --subnet"
+assert_contains "$ROOT_DIR/install.sh" "--remove-orphans"
+assert_contains "$ROOT_DIR/services/pihole/docker-compose.yml" "PIHOLE_DNS_PORT"
 
 pw_result="$(
   bash -c '

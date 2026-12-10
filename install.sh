@@ -153,7 +153,7 @@ for child in "${CHILDREN_ARR[@]:-}"; do
   case "$child" in
     pihole)
       mf="${MANIFEST_DIR}/01-pihole.manifest"
-      args=(--tz "$TZ_VAL" --bind-ip "$CHILD_BIND_IP" --out-manifest "$mf")
+      args=(--tz "$TZ_VAL" --bind-ip "$CHILD_BIND_IP" --host-ip "$HOST_IP" --out-manifest "$mf")
       [[ "$NON_INTERACTIVE" -eq 1 ]] && args+=(--non-interactive)
       [[ -n "$PIHOLE_ETC_DIR" ]] && args+=(--etc-dir "$PIHOLE_ETC_DIR")
       [[ -n "$PIHOLE_DNSMASQ_DIR" ]] && args+=(--dnsmasq-dir "$PIHOLE_DNSMASQ_DIR")
@@ -220,7 +220,7 @@ if [[ "$SKIP_UP" -eq 0 ]]; then
       docker network create --driver bridge --subnet "${HOMELAB_SUBNET}" homelab_net
     fi
   fi
-  "${DOCKER_COMPOSE_CMD[@]}" --env-file "$ENV_FILE" -f "${ROOT_DIR}/generated/compose.homelab.yml" up -d --build
+  "${DOCKER_COMPOSE_CMD[@]}" --env-file "$ENV_FILE" -f "${ROOT_DIR}/generated/compose.homelab.yml" up -d --build --remove-orphans
 
   echo ""
   echo "=== my-home-server Installation Complete ==="
