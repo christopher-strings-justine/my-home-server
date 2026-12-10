@@ -10,19 +10,21 @@ normalize_path() {
 }
 
 detect_timezone() {
-  if [[ -f /etc/timezone ]]; then
-    tr -d '[:space:]' < /etc/timezone
-    return
+  local tz=""
+  if command -v timedatectl >/dev/null 2>&1; then
+    tz="$(timedatectl show --property=Timezone --value 2>/dev/null || true)"
   fi
-  if [[ -L /etc/localtime ]]; then
+  if [[ -z "$tz" && -f /etc/timezone ]]; then
+    tz="$(tr -d '[:space:]' < /etc/timezone 2>/dev/null || true)"
+  fi
+  if [[ -z "$tz" && -L /etc/localtime ]]; then
     local target
-    target="$(readlink /etc/localtime || true)"
+    target="$(readlink -f /etc/localtime 2>/dev/null || true)"
     if [[ "$target" == *zoneinfo/* ]]; then
-      printf '%s' "${target#*zoneinfo/}"
-      return
+      tz="${target#*zoneinfo/}"
     fi
   fi
-  printf 'UTC'
+  printf '%s' "${tz:-UTC}"
 }
 
 detect_host_ip() {
