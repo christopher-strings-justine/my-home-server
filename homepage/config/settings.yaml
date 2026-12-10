@@ -1,6 +1,6 @@
 ---
 title: Homelab Control Center
-base: http://localhost:3000
+base: http://192.168.1.50:3000
 showStats: true
 
 layout:

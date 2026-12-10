@@ -91,7 +91,7 @@ assert_contains "$ROOT_DIR/homepage/config/services.yaml" "http://pihole.homelab
 assert_contains "$ROOT_DIR/generated/Caddyfile" "jellyfin.homelab.local"
 assert_contains "$ROOT_DIR/generated/Caddyfile" "reverse_proxy jellyfin:8096"
 
-echo "[3/5] Testing parent install WITHOUT net-butler (host-port fallback)..."
+echo "[3/5] Testing parent install WITHOUT net-butler (WLAN IP + localhost allowed hosts)..."
 "$ROOT_DIR/install.sh" \
   --non-interactive \
   --skip-up \
@@ -108,10 +108,12 @@ echo "[3/5] Testing parent install WITHOUT net-butler (host-port fallback)..."
   --medusa-playlists-dir "$TMP_BASE/playlists"
 
 docker compose --env-file "$ROOT_DIR/.env" -f "$ROOT_DIR/generated/compose.homelab.yml" config -q
-assert_contains "$ROOT_DIR/homepage/config/settings.yaml" "base: http://localhost:3000"
-assert_contains "$ROOT_DIR/homepage/config/services.yaml" "http://localhost:8096/web/#/dashboard"
-assert_contains "$ROOT_DIR/homepage/config/services.yaml" "http://localhost:4533/app/#/settings"
-assert_contains "$ROOT_DIR/homepage/config/services.yaml" "http://localhost:8080/admin"
+assert_contains "$ROOT_DIR/.env" "HOMEPAGE_BIND_IP=\"0.0.0.0\""
+assert_contains "$ROOT_DIR/.env" "localhost:3000,127.0.0.1:3000,192.168.1.50:3000"
+assert_contains "$ROOT_DIR/homepage/config/settings.yaml" "base: http://192.168.1.50:3000"
+assert_contains "$ROOT_DIR/homepage/config/services.yaml" "http://192.168.1.50:8096/web/#/dashboard"
+assert_contains "$ROOT_DIR/homepage/config/services.yaml" "http://192.168.1.50:4533/app/#/settings"
+assert_contains "$ROOT_DIR/homepage/config/services.yaml" "http://192.168.1.50:8080/admin"
 
 echo "[4/5] Testing secret & emoji hygiene + idempotency..."
 assert_not_contains "$ROOT_DIR/homepage/config/services.yaml" "Jr.135850"

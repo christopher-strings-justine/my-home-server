@@ -2,7 +2,7 @@
 - Network & Security:
     - Pi-hole:
         icon: pi-hole.png
-        href: http://localhost:8080/admin
+        href: http://192.168.1.50:8080/admin
         description: DNS Ad-Blocker
         server: my-docker
         container: pihole
@@ -16,7 +16,7 @@
 - Media Streaming:
     - Jellyfin:
         icon: jellyfin.png
-        href: http://localhost:8096/web/#/dashboard
+        href: http://192.168.1.50:8096/web/#/dashboard
         description: Jellyfin
         server: my-docker
         container: jellyfin
@@ -29,7 +29,7 @@
           key: ${HOMEPAGE_VAR_JELLYFIN_KEY}
     - Navidrome:
         icon: navidrome.png
-        href: http://localhost:4533/app/#/settings
+        href: http://192.168.1.50:4533/app/#/settings
         description: Navidrome
         server: my-docker
         container: navidrome

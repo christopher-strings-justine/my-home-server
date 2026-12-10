@@ -55,6 +55,13 @@ if [[ "$USE_CADDY" == "1" ]]; then
 }
 
 "
+  if [[ -n "$HOST_IP" && "$HOST_IP" != "localhost" && "$HOST_IP" != "127.0.0.1" ]]; then
+    CADDY_BLOCKS+="http://${HOST_IP} {
+    reverse_proxy homepage:3000
+}
+
+"
+  fi
 fi
 
 for mf in "${MANIFESTS[@]}"; do
@@ -113,7 +120,7 @@ fi
   cat <<EOF
 ---
 title: Homelab Control Center
-base: http://$([[ "$USE_CADDY" == "1" ]] && echo "home.${HOMELAB_DOMAIN}" || echo "localhost:${HOMEPAGE_PORT}")
+base: http://$([[ "$USE_CADDY" == "1" ]] && echo "home.${HOMELAB_DOMAIN}" || echo "${HOST_IP}:${HOMEPAGE_PORT}")
 showStats: true
 
 layout:
@@ -170,7 +177,7 @@ EOF
       elif [[ "$USE_CADDY" == "1" && "$CHILD_ID" == "net-butler" ]]; then
         href="http://${SUBDOMAIN}.${HOMELAB_DOMAIN}/"
       else
-        href="http://localhost:${HOST_PORT}${SETTINGS_PATH}"
+        href="http://${HOST_IP}:${HOST_PORT}${SETTINGS_PATH}"
       fi
 
       cat <<EOF

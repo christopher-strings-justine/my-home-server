@@ -39,7 +39,7 @@ Ports (`3000`, `8080`, `8096`, `4533`, `80`/`443`, `8086`), `PUID`/`PGID`, timez
 
 | Prompt | Default | What to Enter |
 |---|---|---|
-| `Host LAN/Tailscale IP [default: localhost]` | `localhost` | Press `Enter` for `localhost`, or enter your server's LAN/Tailscale IP. |
+| `Host LAN/WLAN IP for home Wi-Fi access [default: <auto-detected>]` | Auto-detected LAN IP | Press `Enter` to use your detected Wi-Fi/LAN IP (works on both `localhost` and from any device on home Wi-Fi using `http://<WLAN_IP>:3000`). |
 | `Include Pi-hole (DNS ad-blocker)? [Y/n]` | `Y` | Press `Enter` (`Y`) to include Pi-hole, or `n` to skip. |
 | `Include Dionysus (Jellyfin media server)? [Y/n]` | `Y` | Press `Enter` (`Y`) to include Jellyfin, or `n` to skip. |
 | `Include medusa (Navidrome music server)? [Y/n]` | `Y` | Press `Enter` (`Y`) to include Navidrome, or `n` to skip. |

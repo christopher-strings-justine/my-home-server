@@ -9,7 +9,7 @@ NON_INTERACTIVE=0
 SKIP_UP=0
 CHILDREN_LIST=""
 CHILDREN_SOURCE=""
-HOST_IP="localhost"
+HOST_IP="$(detect_host_ip)"
 HOMELAB_DOMAIN="localhost"
 HOMELAB_SUBNET="172.28.0.0/24"
 HOMEPAGE_PORT="3000"
@@ -78,7 +78,7 @@ done
 
 if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
   echo "=== my-home-server Control Center Installer ==="
-  HOST_IP="$(prompt_with_default "Host LAN/Tailscale IP" "$HOST_IP")"
+  HOST_IP="$(prompt_with_default "Host LAN/WLAN IP for home Wi-Fi access (also works on localhost)" "$HOST_IP")"
 
   selected=()
   prompt_yes_no "Include Pi-hole (DNS ad-blocker)?" "Y" && selected+=("pihole")
@@ -112,7 +112,7 @@ upsert_env_var "$ENV_FILE" "HOST_IP" "$HOST_IP"
 upsert_env_var "$ENV_FILE" "HOMELAB_DOMAIN" "$HOMELAB_DOMAIN"
 upsert_env_var "$ENV_FILE" "HOMELAB_SUBNET" "$HOMELAB_SUBNET"
 upsert_env_var "$ENV_FILE" "HOMEPAGE_PORT" "$HOMEPAGE_PORT"
-upsert_env_var "$ENV_FILE" "HOMEPAGE_BIND_IP" "$([[ "$USE_CADDY" -eq 1 ]] && echo "127.0.0.1" || echo "0.0.0.0")"
+upsert_env_var "$ENV_FILE" "HOMEPAGE_BIND_IP" "0.0.0.0"
 upsert_env_var "$ENV_FILE" "HOMEPAGE_ALLOWED_HOSTS" "$ALLOWED_HOSTS"
 upsert_env_var "$ENV_FILE" "TZ" "$TZ_VAL"
 upsert_env_var "$ENV_FILE" "PUID" "$PUID"
@@ -139,7 +139,7 @@ fetch_child_repo() {
   fi
 }
 
-CHILD_BIND_IP="$([[ "$USE_CADDY" -eq 1 ]] && echo "127.0.0.1" || echo "0.0.0.0")"
+CHILD_BIND_IP="0.0.0.0"
 
 IFS=',' read -r -a CHILDREN_ARR <<< "$CHILDREN_LIST"
 for child in "${CHILDREN_ARR[@]:-}"; do
