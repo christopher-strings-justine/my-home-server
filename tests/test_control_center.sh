@@ -42,6 +42,8 @@ assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'url: http://10.0.0.10
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Community & Self-Hosted'
 assert_not_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: reddit'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Hot News'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: dns-stats'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'service: pihole-v6'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: clock'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: calendar'
 [[ ! -d "${WORK_DIR}/generated/homer" ]] || { echo "ASSERTION FAILED: unused generated/homer created for glance" >&2; exit 1; }
@@ -79,10 +81,11 @@ echo "3) Testing Glance widget options & live Jellyfin/Navidrome templates..."
 )
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'DatePlayed'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'PlayCount'
-assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'getAlbumList2.view'
-assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'getNowPlaying.view'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Time, Day & Quote'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" '3:04 PM'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'dummyjson.com/quotes/random'
+assert_not_contains "${WORK_DIR}/generated/glance/glance.yml" 'Last Played Music (Navidrome)'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" "\${JELLYFIN_API_KEY}"
-assert_contains "${WORK_DIR}/generated/glance/glance.yml" "\${NAVIDROME_USER}"
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'units: imperial'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'hour-format: 12h'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'first-day-of-week: sunday'
@@ -185,7 +188,8 @@ echo "7) Testing empty-apps edge case (dashboard=glance, apps='')..."
 )
 assert_contains "${WORK_DIR}/.env" 'COMPOSE_PROFILES="glance"'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Hot News'
-assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Last Played Music (Navidrome)'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Time, Day & Quote'
+assert_not_contains "${WORK_DIR}/generated/glance/glance.yml" 'service: pihole-v6'
 
 echo "8) Testing strict single-service selection (dashboard=none, apps=navidrome)..."
 (

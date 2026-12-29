@@ -7,10 +7,10 @@ services:
     ports:
       - "${DASHBOARD_BIND_IP:-0.0.0.0}:${GLANCE_PORT:-3000}:8080"
     environment:
+      TZ: "${TZ:-UTC}"
       GLANCE_WEATHER_LOCATION: "${GLANCE_WEATHER_LOCATION:-New York, United States}"
       JELLYFIN_API_KEY: "${JELLYFIN_API_KEY:-}"
-      NAVIDROME_USER: "${NAVIDROME_USER:-}"
-      NAVIDROME_PASS: "${NAVIDROME_PASS:-}"
+      PIHOLE_PASSWORD: "${PIHOLE_PASSWORD:-}"
     volumes:
       - ./generated/glance:/app/config:ro
     networks:
@@ -95,6 +95,7 @@ services:
   jellyfin:
     image: jellyfin/jellyfin:10.10.6
     container_name: jellyfin
+    hostname: jellyfin
     profiles: ["jellyfin"]
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"

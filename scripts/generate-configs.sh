@@ -29,8 +29,6 @@ GLANCE_FIRST_DAY="${GLANCE_FIRST_DAY:-monday}"
 GLANCE_NEWS_FEEDS="${GLANCE_NEWS_FEEDS:-world+tech}"
 GLANCE_COMMUNITY_FEEDS="${GLANCE_COMMUNITY_FEEDS:-selfh+dev}"
 JELLYFIN_API_KEY="${JELLYFIN_API_KEY:-}"
-NAVIDROME_USER="${NAVIDROME_USER:-}"
-NAVIDROME_PASS="${NAVIDROME_PASS:-}"
 
 has_profile() {
   local target="$1"
@@ -356,74 +354,51 @@ EOF
             location: \${GLANCE_WEATHER_LOCATION}
             units: ${GLANCE_WEATHER_UNITS}
             hour-format: ${GLANCE_HOUR_FORMAT}
+EOF
+
+  if has_profile "pihole"; then
+    cat <<'EOF'
+
+          - type: dns-stats
+            service: pihole-v6
+            url: http://pihole:80
+            password: ${PIHOLE_PASSWORD}
+            hide-graph: false
+            hide-top-domains: false
+EOF
+  fi
+
+  time_fmt="15:04"
+  [[ "$GLANCE_HOUR_FORMAT" == "12h" ]] && time_fmt="3:04 PM"
+
+  cat <<EOF
 
           - type: server-stats
             servers:
               - type: local
                 name: Home Server
-EOF
 
-  if has_profile "navidrome" && [[ -n "$NAVIDROME_USER" && -n "$NAVIDROME_PASS" ]]; then
-    cat <<EOF
           - type: custom-api
-            title: Last Played Music (Navidrome)
-            url: http://navidrome:4533/rest/getAlbumList2.view
-            cache: 2m
-            parameters:
-              type: recent
-              size: "6"
-              u: "\${NAVIDROME_USER}"
-              p: "\${NAVIDROME_PASS}"
-              v: "1.16.1"
-              c: "glance"
-              f: "json"
-            subrequests:
-              nowplaying:
-                url: http://navidrome:4533/rest/getNowPlaying.view
-                parameters:
-                  u: "\${NAVIDROME_USER}"
-                  p: "\${NAVIDROME_PASS}"
-                  v: "1.16.1"
-                  c: "glance"
-                  f: "json"
+            title: Time, Day & Quote
+            cache: 1m
             template: |
-              <ul class="list list-gap-10">
-                {{ range .Subrequest.nowplaying.JSON.Array "subsonic-response.nowPlaying.entry" }}
-                  <li>
-                    <a class="size-h4 color-primary" href="${NAVIDROME_WEB_URL}" target="_blank" rel="noreferrer">&#9654; {{ .String "title" }}</a>
-                    <div class="color-subdue">{{ .String "artist" }} &bull; Playing now</div>
-                  </li>
-                {{ end }}
-                {{ range .JSON.Array "subsonic-response.albumList2.album" }}
-                  <li>
-                    <a class="size-h4 color-primary" href="${NAVIDROME_WEB_URL}/app/#/album/{{ .String "id" }}/show" target="_blank" rel="noreferrer">{{ .String "name" }}</a>
-                    <div class="color-subdue">{{ .String "artist" }} &bull; {{ .Int "playCount" }} plays</div>
-                  </li>
+              <div style="padding: 4px 0;">
+                <div class="size-h2 color-primary">{{ now | formatTime "${time_fmt}" }}</div>
+                <div class="size-h5 color-subdue" style="margin-bottom: 10px;">{{ now | formatTime "Monday, 02 January 2006" }}</div>
+                {{ \$q := newRequest "https://dummyjson.com/quotes/random" | getResponse }}
+                {{ if eq \$q.Response.StatusCode 200 }}
+                  <blockquote style="margin: 0; padding-left: 10px; border-left: 2px solid var(--color-primary);">
+                    <div style="font-style: italic;">"{{ \$q.JSON.String "quote" }}"</div>
+                    <div class="size-h5 color-subdue" style="margin-top: 4px;">&mdash; {{ \$q.JSON.String "author" }}</div>
+                  </blockquote>
                 {{ else }}
-                  <li class="color-subdue">No recently played Navidrome tracks yet.</li>
+                  <blockquote style="margin: 0; padding-left: 10px; border-left: 2px solid var(--color-primary);">
+                    <div style="font-style: italic;">"Simplicity is the ultimate sophistication."</div>
+                    <div class="size-h5 color-subdue" style="margin-top: 4px;">&mdash; Leonardo da Vinci</div>
+                  </blockquote>
                 {{ end }}
-              </ul>
-EOF
-  elif has_profile "navidrome"; then
-    cat <<EOF
-          - type: html
-            title: Last Played Music (Navidrome)
-            source: |
-              <div class="color-subdue" style="padding: 8px 0;">
-                <p>Navidrome is enabled. Set <code>NAVIDROME_USER</code> and <code>NAVIDROME_PASS</code> in <code>.env</code> and re-run <code>./install.sh</code> to show Last Played music here.</p>
-                <p><a class="color-primary" href="${NAVIDROME_WEB_URL}" target="_blank" rel="noreferrer">Open Navidrome &rarr;</a></p>
               </div>
 EOF
-  else
-    cat <<'EOF'
-          - type: html
-            title: Last Played Music (Navidrome)
-            source: |
-              <div class="color-subdue" style="padding: 8px 0;">
-                Enable the <code>navidrome</code> profile in <code>./install.sh</code> to show Last Played Navidrome music here.
-              </div>
-EOF
-  fi
 
   if [[ ${#MONITOR_BLOCKS[@]} -gt 0 ]]; then
     cat <<'EOF'
