@@ -59,8 +59,8 @@ assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'DatePlayed'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'PlayCount'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'getAlbumList2.view'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'getNowPlaying.view'
-assert_contains "${WORK_DIR}/generated/glance/glance.yml" '${JELLYFIN_API_KEY}'
-assert_contains "${WORK_DIR}/generated/glance/glance.yml" '${NAVIDROME_USER}'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" "\${JELLYFIN_API_KEY}"
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" "\${NAVIDROME_USER}"
 
 echo "3) Testing Caddy + Tailscale DNS linking in Caddyfile..."
 (
