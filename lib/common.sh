@@ -585,8 +585,8 @@ auto_capture_navidrome() {
   command -v python3 >/dev/null 2>&1 || return 0
 
   # Wait up to 15s for Navidrome /ping
-  local ok=0 i
-  for i in $(seq 1 15); do
+  local ok=0
+  for _ in $(seq 1 15); do
     if python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${port}/ping', timeout=1.5)" >/dev/null 2>&1; then
       ok=1
       break
@@ -685,8 +685,8 @@ for db_path in sorted(glob.glob(os.path.join(data_dir, "*.db"))):
   fi
 
   # 2. Wait briefly for Jellyfin API to respond
-  local info_json="" i
-  for i in $(seq 1 20); do
+  local info_json=""
+  for _ in $(seq 1 20); do
     info_json="$(python3 -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:${port}/System/Info/Public', timeout=2).read().decode())" 2>/dev/null || true)"
     [[ -n "$info_json" ]] && break
     sleep 1
