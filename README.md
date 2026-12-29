@@ -68,13 +68,13 @@ Select any comma-separated combination:
 
 ## Quick Start
 
-### Interactive Mode (`archinstall`-style menu)
+### Interactive Mode (`archinstall`-style `gum` TUI)
 ```bash
 git clone https://github.com/christopher-strings-justine/my-home-server.git
 cd my-home-server
 ./install.sh
 ```
-Running `./install.sh` opens a numbered configuration dashboard (`1`–`10`) where you can jump into any section (Dashboard, Services, Free Local DNS, Host IP/Ports, Glance Widgets & Locations, Media/Cloud Paths, Tailscale QR/VPN, LazyDocker, Credentials, QR Login Codes), toggle options freely, and press `i` to install or `d` for a dry-run.
+Running `./install.sh` on an interactive terminal automatically uses the **Charm `gum` TUI** (auto-installed to `~/.local/bin/gum` if missing, with automatic fallback to a numbered CLI menu offline, without a TTY, or with `--no-tui`). Use arrow keys, `Space`/`Tab` for checklists, and `Enter` to confirm.
 
 ### Non-Interactive Mode (Flags)
 ```bash
@@ -100,6 +100,7 @@ Running `./install.sh` opens a numbered configuration dashboard (`1`–`10`) whe
 | Flag | Expected Input / Type | Default | Description |
 | --- | --- | --- | --- |
 | `--non-interactive` | Flag *(no value)* | Interactive | Skip all prompts and use defaults + passed flags |
+| `--no-tui` | Flag *(no value)* | Auto (`gum` TUI) | Force plain numbered CLI menu instead of Charm `gum` TUI |
 | `--skip-up` | Flag *(no value)* | Starts stack | Generate `.env` and `generated/` configs without starting containers |
 | `--dashboard` | `glance` \| `homarr` \| `homer` \| `none` | `glance` | Choose dashboard container (`none` disables dashboard) |
 | `--apps` | Comma-separated list *(or `""`)* | Interactive | Any of `caddy,pihole,jellyfin,navidrome,scrutiny,rclone` |

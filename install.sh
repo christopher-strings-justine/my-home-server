@@ -8,6 +8,7 @@ source "${ROOT_DIR}/lib/common.sh"
 source "${ROOT_DIR}/lib/menu.sh"
 
 NON_INTERACTIVE=0
+NO_TUI=0
 SKIP_UP=0
 PRINT_QR_ONLY=0
 DASHBOARD="glance"
@@ -74,6 +75,7 @@ without touching unrelated Docker containers already on your host.
 
 Options:
   --non-interactive            Run without interactive menu
+  --no-tui                     Force plain numbered CLI menu instead of Charm 'gum' TUI
   --skip-up                    Generate .env & configs without starting containers
   --dashboard NAME             Dashboard: glance (default), homarr, homer, or none
   --apps LIST                  Comma-separated services: caddy,pihole,jellyfin,navidrome,scrutiny,rclone
@@ -121,6 +123,7 @@ QR_EXPLICIT=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --non-interactive) NON_INTERACTIVE=1; shift ;;
+    --no-tui) NO_TUI=1; shift ;;
     --skip-up) SKIP_UP=1; shift ;;
     --print-qr) PRINT_QR_ONLY=1; shift ;;
     --dashboard) DASHBOARD="${2:?missing value for --dashboard}"; shift 2 ;;
@@ -184,6 +187,7 @@ case "$DASHBOARD" in
 esac
 
 if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
+  ensure_gum "$NO_TUI"
   run_archinstall_menu
 fi
 

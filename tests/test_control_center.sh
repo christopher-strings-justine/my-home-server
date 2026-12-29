@@ -68,10 +68,10 @@ assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'first-day-of-week: su
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'subreddit: homelab'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'The Verge'
 
-echo "3) Testing archinstall interactive menu dry-run and --print-qr..."
+echo "3) Testing archinstall interactive menu (--no-tui) dry-run and --print-qr..."
 (
   cd "$WORK_DIR"
-  printf '8\nd\n' | ./install.sh >/dev/null
+  printf '8\nd\n' | ./install.sh --no-tui >/dev/null
   ./install.sh --print-qr > "${WORK_DIR}/qr.txt"
   assert_contains "${WORK_DIR}/qr.txt" 'Glance Dashboard'
 )

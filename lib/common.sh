@@ -496,3 +496,61 @@ install_lazydocker_host() {
   DIR="$install_dir" curl -fsSL https://raw.githubusercontent.com/jesseduffield/lazydocker/master/scripts/install_update_linux.sh | bash
   echo "LazyDocker installed to ${install_dir}/lazydocker"
 }
+
+# Used by caller scripts (install.sh, lib/menu.sh)
+# shellcheck disable=SC2034
+TUI_USE_GUM=0
+
+ensure_gum() {
+  local no_tui="${1:-0}"
+  # shellcheck disable=SC2034
+  TUI_USE_GUM=0
+
+  [[ "$no_tui" -eq 1 ]] && return 0
+  [[ -t 0 && -t 1 ]] || return 0
+
+  export PATH="${HOME}/.local/bin:${PATH}"
+  if command -v gum >/dev/null 2>&1; then
+    # shellcheck disable=SC2034
+    TUI_USE_GUM=1
+    return 0
+  fi
+
+  echo "Installing 'gum' TUI to ${HOME}/.local/bin (falls back to CLI menu if unavailable)..."
+  if command -v pacman >/dev/null 2>&1; then
+    sudo pacman -Sy --noconfirm gum >/dev/null 2>&1 || true
+  fi
+
+  if ! command -v gum >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 && command -v tar >/dev/null 2>&1; then
+    local arch=""
+    case "$(uname -m)" in
+      x86_64|amd64) arch="Linux_x86_64" ;;
+      aarch64|arm64) arch="Linux_arm64" ;;
+    esac
+    if [[ -n "$arch" ]]; then
+      local ver="v2.0.2"
+      local latest_tag=""
+      latest_tag="$(curl -fsSL https://api.github.com/repos/charmbracelet/gum/releases/latest 2>/dev/null | sed -n 's/.*"tag_name": "\([^"]*\)".*/\1/p' | head -n1 || true)"
+      [[ -n "$latest_tag" ]] && ver="$latest_tag"
+      local ver_no_v="${ver#v}"
+      local url="https://github.com/charmbracelet/gum/releases/download/${ver}/gum_${ver_no_v}_${arch}.tar.gz"
+      local tmp_dir=""
+      tmp_dir="$(mktemp -d)"
+      if curl -fsSL "$url" -o "${tmp_dir}/gum.tar.gz" 2>/dev/null && tar -xzf "${tmp_dir}/gum.tar.gz" -C "$tmp_dir" 2>/dev/null; then
+        local bin_path=""
+        bin_path="$(find "$tmp_dir" -type f -name gum 2>/dev/null | head -n1 || true)"
+        if [[ -n "$bin_path" ]]; then
+          mkdir -p "${HOME}/.local/bin"
+          cp "$bin_path" "${HOME}/.local/bin/gum"
+          chmod +x "${HOME}/.local/bin/gum"
+        fi
+      fi
+      rm -rf "$tmp_dir"
+    fi
+  fi
+
+  if command -v gum >/dev/null 2>&1; then
+    # shellcheck disable=SC2034
+    TUI_USE_GUM=1
+  fi
+}
