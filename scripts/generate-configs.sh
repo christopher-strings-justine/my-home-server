@@ -17,7 +17,9 @@ set +a
 PROFILES="${COMPOSE_PROFILES:-}"
 HOST_IP="${HOST_IP:-127.0.0.1}"
 HOMELAB_DOMAIN="${HOMELAB_DOMAIN:-localhost}"
+TAILSCALE_DNS="${TAILSCALE_DNS:-}"
 USE_CADDY="${USE_CADDY:-0}"
+PIHOLE_DNSMASQ_DIR="${PIHOLE_DNSMASQ_DIR:-${ROOT_DIR}/data/pihole/etc-dnsmasq.d}"
 
 has_profile() {
   local target="$1"
@@ -28,8 +30,10 @@ service_url() {
   local sub="$1"
   local port="$2"
   local path="${3:-}"
-  if [[ "$USE_CADDY" == "1" ]]; then
+  if [[ "$USE_CADDY" == "1" && "$HOMELAB_DOMAIN" != "localhost" ]]; then
     printf 'http://%s.%s%s' "$sub" "$HOMELAB_DOMAIN" "$path"
+  elif [[ -n "$TAILSCALE_DNS" && "$USE_CADDY" == "1" ]]; then
+    printf 'https://%s:%s%s' "$TAILSCALE_DNS" "$port" "$path"
   else
     printf 'http://%s:%s%s' "$HOST_IP" "$port" "$path"
   fi
@@ -40,8 +44,14 @@ mkdir -p "${ROOT_DIR}/generated/glance" "${ROOT_DIR}/generated/homer"
 # Collect active monitor entries for Glance and Homer
 declare -a MONITOR_BLOCKS=()
 declare -a HOMER_ITEMS=()
+declare -a HOST_NAMES=()
+
+if has_profile "glance" || has_profile "homarr" || has_profile "homer"; then
+  HOST_NAMES+=("home.${HOMELAB_DOMAIN}")
+fi
 
 if has_profile "pihole"; then
+  HOST_NAMES+=("pihole.${HOMELAB_DOMAIN}")
   u="$(service_url "pihole" "${PIHOLE_PORT:-8080}" "/admin")"
   MONITOR_BLOCKS+=("              - title: Pi-hole DNS
                 url: ${u}
@@ -52,6 +62,7 @@ if has_profile "pihole"; then
 fi
 
 if has_profile "jellyfin"; then
+  HOST_NAMES+=("jellyfin.${HOMELAB_DOMAIN}")
   u="$(service_url "jellyfin" "${JELLYFIN_PORT:-8096}")"
   MONITOR_BLOCKS+=("              - title: Jellyfin Media
                 url: ${u}
@@ -62,6 +73,7 @@ if has_profile "jellyfin"; then
 fi
 
 if has_profile "navidrome"; then
+  HOST_NAMES+=("navidrome.${HOMELAB_DOMAIN}")
   u="$(service_url "navidrome" "${NAVIDROME_PORT:-4533}")"
   MONITOR_BLOCKS+=("              - title: Navidrome Music
                 url: ${u}
@@ -72,6 +84,7 @@ if has_profile "navidrome"; then
 fi
 
 if has_profile "scrutiny"; then
+  HOST_NAMES+=("scrutiny.${HOMELAB_DOMAIN}")
   u="$(service_url "scrutiny" "${SCRUTINY_PORT:-8086}")"
   MONITOR_BLOCKS+=("              - title: Scrutiny SMART
                 url: ${u}
@@ -82,6 +95,7 @@ if has_profile "scrutiny"; then
 fi
 
 if has_profile "rclone"; then
+  HOST_NAMES+=("cloud.${HOMELAB_DOMAIN}")
   u="$(service_url "cloud" "${RCLONE_PORT:-5572}")"
   MONITOR_BLOCKS+=("              - title: Rclone Cloud Disks
                 url: ${u}
@@ -92,8 +106,10 @@ if has_profile "rclone"; then
 fi
 
 if has_profile "caddy"; then
+  caddy_url="http://${HOST_IP}:${CADDY_HTTP_PORT:-80}"
+  [[ -n "$TAILSCALE_DNS" ]] && caddy_url="https://${TAILSCALE_DNS}"
   MONITOR_BLOCKS+=("              - title: Caddy Proxy
-                url: http://${HOST_IP}:${CADDY_HTTP_PORT:-80}
+                url: ${caddy_url}
                 check-url: http://caddy:80/")
 fi
 
@@ -161,7 +177,16 @@ EOF
   fi
 } > "$HOMER_YML"
 
-# 3. Generate Caddyfile (admin bound strictly to 127.0.0.1:2019)
+# 3. Generate Caddyfile (admin bound strictly to 127.0.0.1:2019; links Tailscale + local DNS)
+DASHBOARD_UPSTREAM=""
+if has_profile "glance"; then
+  DASHBOARD_UPSTREAM="glance:8080"
+elif has_profile "homarr"; then
+  DASHBOARD_UPSTREAM="homarr:7575"
+elif has_profile "homer"; then
+  DASHBOARD_UPSTREAM="homer:8080"
+fi
+
 CADDYFILE="${ROOT_DIR}/generated/Caddyfile"
 {
   cat <<'EOF'
@@ -170,24 +195,10 @@ CADDYFILE="${ROOT_DIR}/generated/Caddyfile"
 }
 
 EOF
-  if has_profile "glance"; then
+  if [[ -n "$DASHBOARD_UPSTREAM" ]]; then
     cat <<EOF
 http://home.${HOMELAB_DOMAIN} {
-	reverse_proxy glance:8080
-}
-
-EOF
-  elif has_profile "homarr"; then
-    cat <<EOF
-http://home.${HOMELAB_DOMAIN} {
-	reverse_proxy homarr:7575
-}
-
-EOF
-  elif has_profile "homer"; then
-    cat <<EOF
-http://home.${HOMELAB_DOMAIN} {
-	reverse_proxy homer:8080
+	reverse_proxy ${DASHBOARD_UPSTREAM}
 }
 
 EOF
@@ -223,14 +234,54 @@ http://cloud.${HOMELAB_DOMAIN} {
 }
 
 EOF
-  cat <<'EOF'
-:80 {
-	respond "my-home-server proxy is running" 200
-}
+
+  if [[ -n "$TAILSCALE_DNS" ]]; then
+    echo "http://${TAILSCALE_DNS}, :80 {"
+  else
+    echo ":80 {"
+  fi
+  if has_profile "pihole"; then
+    cat <<'EOF'
+	handle /admin* {
+		reverse_proxy pihole:80
+	}
 EOF
+  fi
+  if [[ -n "$DASHBOARD_UPSTREAM" ]]; then
+    cat <<EOF
+	handle {
+		reverse_proxy ${DASHBOARD_UPSTREAM}
+	}
+EOF
+  else
+    cat <<'EOF'
+	respond "my-home-server proxy is running" 200
+EOF
+  fi
+  echo "}"
 } > "$CADDYFILE"
 
-# 4. Generate optional Scrutiny block-device override (only existing devices)
+# 4. Generate free local-only DNS configs (Pi-hole wildcard + /etc/hosts snippet)
+HOSTS_SNIPPET="${ROOT_DIR}/generated/hosts.snippet"
+rm -f "$HOSTS_SNIPPET"
+if [[ "$HOMELAB_DOMAIN" != "localhost" && ${#HOST_NAMES[@]} -gt 0 ]]; then
+  printf '%s %s\n' "$HOST_IP" "${HOST_NAMES[*]}" > "$HOSTS_SNIPPET"
+fi
+
+if has_profile "pihole"; then
+  mkdir -p "$PIHOLE_DNSMASQ_DIR"
+  PIHOLE_DNS_CONF="${PIHOLE_DNSMASQ_DIR}/02-homelab-dns.conf"
+  if [[ "$HOMELAB_DOMAIN" != "localhost" ]]; then
+    cat <<EOF > "$PIHOLE_DNS_CONF"
+# Auto-generated by my-home-server for free local-only wildcard DNS
+address=/.${HOMELAB_DOMAIN}/${HOST_IP}
+EOF
+  else
+    rm -f "$PIHOLE_DNS_CONF"
+  fi
+fi
+
+# 5. Generate optional Scrutiny block-device override (only existing devices)
 SCRUTINY_OVERRIDE="${ROOT_DIR}/generated/compose.scrutiny-devices.yml"
 rm -f "$SCRUTINY_OVERRIDE"
 if has_profile "scrutiny"; then
@@ -250,7 +301,7 @@ if has_profile "scrutiny"; then
   fi
 fi
 
-# 5. Generate optional Rclone FUSE mount override when /dev/fuse exists
+# 6. Generate optional Rclone FUSE mount override when /dev/fuse exists
 RCLONE_OVERRIDE="${ROOT_DIR}/generated/compose.rclone-fuse.yml"
 rm -f "$RCLONE_OVERRIDE"
 if has_profile "rclone" && [[ -c /dev/fuse ]]; then

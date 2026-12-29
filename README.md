@@ -103,14 +103,18 @@ cd my-home-server
 | `--dashboard` | `glance` \| `homarr` \| `homer` \| `none` | `glance` | Choose dashboard container (`none` disables dashboard) |
 | `--apps` | Comma-separated list *(or `""`)* | Interactive | Any of `caddy,pihole,jellyfin,navidrome,scrutiny,rclone` |
 | `--host-ip` | IPv4 address | Auto-detected | LAN or Tailscale IP used in dashboard links & Jellyfin URL |
-| `--domain` | Domain string | `localhost` | Base domain for Caddy subdomains (e.g. `homelab.local`) |
+| `--domain` | Domain string | `home.arpa` *(interactive)* / `localhost` *(CLI)* | Free local-only domain (any name, e.g. `home.arpa`, `mylab.lan`) resolved via Pi-hole wildcard DNS or `/etc/hosts` |
 | `--subnet` | IPv4 CIDR | `172.28.0.0/24` | Docker bridge subnet for `homelab_net` |
 | `--tz` | IANA timezone string | Host timezone | Container timezone (e.g. `Asia/Kolkata`, `UTC`) |
 | `--puid` | Unsigned integer | Current `id -u` | User ID for Jellyfin & Navidrome |
 | `--pgid` | Unsigned integer | Current `id -g` | Group ID for Jellyfin & Navidrome |
-| `--tailscale` | Flag *(no value)* | Prompt | Enable host-side Tailscale installation & login |
+| `--tailscale` | Flag *(no value)* | Prompt | Enable interactive/automated host-side Tailscale setup |
 | `--skip-tailscale` | Flag *(no value)* | Prompt | Skip Tailscale setup completely |
 | `--tailscale-authkey` | Tailscale auth key string | Empty | Implies `--tailscale`; passes `--auth-key` to `tailscale up` |
+| `--tailscale-serve` | Flag *(no value)* | Prompt | Link Tailscale HTTPS (`tailscale serve`) to Caddy/dashboard + active ports |
+| `--skip-tailscale-serve` | Flag *(no value)* | Prompt | Skip `tailscale serve` linking |
+| `--write-hosts` | Flag *(no value)* | Prompt | Add local domain entries to `/etc/hosts` when Pi-hole is not enabled |
+| `--skip-hosts` | Flag *(no value)* | Prompt | Do not modify `/etc/hosts` |
 | `--lazydocker` | Flag *(no value)* | Prompt | Install host-side LazyDocker TUI binary |
 | `--skip-lazydocker` | Flag *(no value)* | Prompt | Skip LazyDocker installation |
 | `--jellyfin-media-dir` | Directory path | `./data/media` | Host media folder mounted to Jellyfin `/media:ro` |
@@ -148,25 +152,24 @@ When running `./install.sh` without `--non-interactive`:
 ## Online Cloud Disks (Rclone)
 
 When `rclone` is enabled (`--apps ...,rclone`):
-1. Open the Rclone WebUI at `http://<host-ip>:5572` (or `http://cloud.<domain>` with Caddy). Check `.env` for the generated `RCLONE_PASS` if you did not set `--rclone-pass`.
-2. Add your cloud accounts (Google Drive, Dropbox, Apple iCloud Drive, OneDrive, Amazon S3, Mega, WebDAV, etc.):
-   ```bash
-   docker exec -it rclone rclone config
-   ```
-3. Sync or mount remotes into `/data` inside the `rclone` container (mapped to `CLOUD_DATA_DIR`, default `./data/cloud` on the host):
-   - Sync example: `docker exec rclone rclone copy gdrive:Music /data/music`
-   - If `/dev/fuse` exists on the host, `install.sh` automatically enables FUSE (`SYS_ADMIN` + `/dev/fuse`) via `generated/compose.rclone-fuse.yml` so you can also run `rclone mount` inside the container.
-4. Any files under `CLOUD_DATA_DIR` are automatically available read-only at `/cloud` inside **Jellyfin** and **Navidrome**.
+1. In interactive mode, `install.sh` starts `rclone` and immediately prompts to authenticate/add your cloud storage accounts (Google Drive, Dropbox, Apple iCloud Drive, OneDrive, S3, Mega, etc.) via `docker exec -it rclone rclone config`.
+2. If you are on a headless/SSH server, select `n` when asked about auto-config browser auth and run `rclone authorize "<provider>"` on your laptop to paste the token.
+3. If `/dev/fuse` is available, `install.sh` also offers to mount your configured remote live into `./data/cloud` (`CLOUD_DATA_DIR`), which is automatically shared read-only at `/cloud` inside **Jellyfin** and **Navidrome**.
+4. You can also manage transfers visually via the Rclone WebUI at `http://<host-ip>:5572` (credentials saved in `.env`) or add more remotes anytime with `docker exec -it rclone rclone config`.
 
 ---
 
-## Tailscale Setup
+## Tailscale Setup & Free Local-Only DNS
 
-When you opt in to Tailscale during `./install.sh` (or pass `--tailscale` / `--tailscale-authkey <key>`):
-1. Installs `tailscale` on the host if not already installed.
-2. Runs `sudo tailscale up` (non-interactively if `--tailscale-authkey` was provided, or prints the browser auth URL).
-3. Reads `tailscale ip -4` and offers it as `HOST_IP` for dashboard links.
-4. Optionally configures `sudo tailscale serve --bg` for private tailnet HTTPS to your selected dashboard.
+### Linking Tailscale + Caddy
+When both `caddy` and Tailscale are enabled:
+1. `install.sh` walks interactively through Tailscale login (browser URL or auth key, plus optional `--ssh`) and captures both your Tailscale IP (`100.x.y.z`) and MagicDNS hostname (`<node>.<tailnet>.ts.net`).
+2. `tailscale serve` automatically links `https://<node>.<tailnet>.ts.net` -> Caddy (`127.0.0.1:80`) so your dashboard opens directly over Tailscale HTTPS, and also exposes each enabled app on its private tailnet HTTPS port (`https://<node>.<tailnet>.ts.net:<port>`).
+
+### Free Local-Only DNS (No Paid Domain Required)
+Pick any local name when prompted (e.g. `home.arpa`, `mylab.lan`, `server.internal` — `.home.arpa` is recommended because `.local` can conflict with mDNS/Avahi):
+- **With Pi-hole enabled (recommended):** `scripts/generate-configs.sh` automatically writes `address=/.<domain>/<HOST_IP>` into `./data/pihole/etc-dnsmasq.d/02-homelab-dns.conf`. Set your router DNS (LAN) or Tailscale Split DNS (`<domain>` -> `<HOST_IP>`) so `http://home.<domain>`, `http://jellyfin.<domain>`, `http://cloud.<domain>`, etc. resolve everywhere at zero cost.
+- **Without Pi-hole:** `install.sh` offers to write managed entries to `/etc/hosts` on this machine (automatically cleaned up by `./uninstall.sh --all`).
 
 Pass `--skip-tailscale` (or answer `n` at the prompt) to skip Tailscale completely.
 

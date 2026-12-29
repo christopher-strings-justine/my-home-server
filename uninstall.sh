@@ -61,6 +61,7 @@ if [[ "${TARGET^^}" == "ALL" ]]; then
   fi
 
   "${cmd[@]}" || true
+  remove_etc_hosts_block
   rm -rf "${ROOT_DIR}/generated"
   [[ -f "${ROOT_DIR}/.env" ]] && rm -f "${ROOT_DIR}/.env"
   if [[ "$REMOVE_DATA" -eq 1 ]]; then

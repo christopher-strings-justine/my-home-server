@@ -11,15 +11,19 @@ DASHBOARD="glance"
 APPS_LIST=""
 HOST_IP="$(detect_host_ip)"
 HOMELAB_DOMAIN="localhost"
+DOMAIN_EXPLICIT=0
 HOMELAB_SUBNET="172.28.0.0/24"
 TZ_VAL="$(detect_timezone)"
 PUID="$(id -u)"
 PGID="$(id -g)"
 
-# Optional Tailscale & LazyDocker host integrations
-TAILSCALE_MODE="prompt" # prompt | enable | skip
+# Optional Tailscale, /etc/hosts, and LazyDocker host integrations
+TAILSCALE_MODE="prompt"       # prompt | enable | skip
+TAILSCALE_SERVE_MODE="prompt" # prompt | enable | skip
 TAILSCALE_AUTHKEY=""
-LAZYDOCKER_MODE="prompt" # prompt | enable | skip
+TAILSCALE_DNS=""
+LAZYDOCKER_MODE="prompt"      # prompt | enable | skip
+WRITE_HOSTS_MODE="prompt"     # prompt | enable | skip
 
 # Optional service overrides
 GLANCE_PORT="3000"
@@ -58,7 +62,7 @@ Options:
   --dashboard NAME             Dashboard: glance (default), homarr, homer, or none
   --apps LIST                  Comma-separated services: caddy,pihole,jellyfin,navidrome,scrutiny,rclone
   --host-ip IP                 Host LAN or Tailscale IP (default: auto-detected)
-  --domain DOMAIN              Base domain when Caddy is enabled (default: localhost)
+  --domain DOMAIN              Free local domain when Caddy/Pi-hole enabled (e.g. home.arpa)
   --subnet CIDR                Docker bridge subnet for homelab_net (default: 172.28.0.0/24)
   --tz TIMEZONE                Container timezone (default: host timezone)
   --puid UID                   Container user ID (default: current user)
@@ -66,6 +70,10 @@ Options:
   --tailscale                  Enable host-side Tailscale setup
   --skip-tailscale             Skip Tailscale setup
   --tailscale-authkey KEY      Tailscale auth key for non-interactive login
+  --tailscale-serve            Link Tailscale HTTPS (tailscale serve) to Caddy/dashboard
+  --skip-tailscale-serve       Skip tailscale serve configuration
+  --write-hosts                Write local domain entries to /etc/hosts (when Pi-hole not used)
+  --skip-hosts                 Do not modify /etc/hosts
   --lazydocker                 Install host-side LazyDocker TUI
   --skip-lazydocker            Skip LazyDocker installation
   --jellyfin-media-dir PATH    Media directory for Jellyfin
@@ -86,7 +94,7 @@ while [[ $# -gt 0 ]]; do
     --dashboard) DASHBOARD="${2:?missing value for --dashboard}"; shift 2 ;;
     --apps) APPS_LIST="${2?missing value for --apps}"; shift 2 ;;
     --host-ip) HOST_IP="${2:?missing value for --host-ip}"; shift 2 ;;
-    --domain) HOMELAB_DOMAIN="${2:?missing value for --domain}"; shift 2 ;;
+    --domain) HOMELAB_DOMAIN="${2:?missing value for --domain}"; DOMAIN_EXPLICIT=1; shift 2 ;;
     --subnet) HOMELAB_SUBNET="${2:?missing value for --subnet}"; shift 2 ;;
     --tz) TZ_VAL="${2:?missing value for --tz}"; shift 2 ;;
     --puid) PUID="${2:?missing value for --puid}"; shift 2 ;;
@@ -94,6 +102,10 @@ while [[ $# -gt 0 ]]; do
     --tailscale) TAILSCALE_MODE="enable"; shift ;;
     --skip-tailscale) TAILSCALE_MODE="skip"; shift ;;
     --tailscale-authkey) TAILSCALE_AUTHKEY="${2:?missing value}"; TAILSCALE_MODE="enable"; shift 2 ;;
+    --tailscale-serve) TAILSCALE_SERVE_MODE="enable"; shift ;;
+    --skip-tailscale-serve) TAILSCALE_SERVE_MODE="skip"; shift ;;
+    --write-hosts) WRITE_HOSTS_MODE="enable"; shift ;;
+    --skip-hosts) WRITE_HOSTS_MODE="skip"; shift ;;
     --lazydocker) LAZYDOCKER_MODE="enable"; shift ;;
     --skip-lazydocker) LAZYDOCKER_MODE="skip"; shift ;;
     --jellyfin-media-dir) JELLYFIN_MEDIA_DIR="${2:?missing value}"; shift 2 ;;
@@ -108,7 +120,6 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# Validate dashboard choice
 DASHBOARD="${DASHBOARD,,}"
 case "$DASHBOARD" in
   glance|homarr|homer|none) ;;
@@ -135,11 +146,15 @@ if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
   esac
 
   selected_apps=()
-  if prompt_yes_no "Install Caddy reverse proxy (subdomains like home.${HOMELAB_DOMAIN})?" "Y"; then
-    selected_apps+=("caddy")
-    HOMELAB_DOMAIN="$(prompt_with_default "Reverse-proxy base domain" "$HOMELAB_DOMAIN")"
+  prompt_yes_no "Install Caddy reverse proxy (friendly local subdomains & Tailscale HTTPS proxy)?" "Y" && selected_apps+=("caddy")
+  prompt_yes_no "Install Pi-hole (local DNS ad-blocker + free wildcard DNS for custom local names)?" "Y" && selected_apps+=("pihole")
+
+  if [[ " ${selected_apps[*]:-} " == *" caddy "* || " ${selected_apps[*]:-} " == *" pihole "* ]]; then
+    default_domain="$HOMELAB_DOMAIN"
+    [[ "$DOMAIN_EXPLICIT" -eq 0 && "$default_domain" == "localhost" ]] && default_domain="home.arpa"
+    HOMELAB_DOMAIN="$(prompt_with_default "Free local domain name (any name, e.g. home.arpa, mylab.lan)" "$default_domain")"
   fi
-  prompt_yes_no "Install Pi-hole (DNS ad-blocker)?" "Y" && selected_apps+=("pihole")
+
   if prompt_yes_no "Install Jellyfin (media server)?" "Y"; then
     selected_apps+=("jellyfin")
     JELLYFIN_MEDIA_DIR="$(prompt_with_default "Jellyfin media directory" "$JELLYFIN_MEDIA_DIR")"
@@ -156,7 +171,7 @@ if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
     RCLONE_USER="$(prompt_with_default "Rclone WebUI username" "$RCLONE_USER")"
     RCLONE_PASS="$(prompt_password_confirm "Rclone WebUI password")"
   fi
-  APPS_LIST="$(IFS=','; echo "${selected_apps[*]}")"
+  APPS_LIST="$(IFS=','; echo "${selected_apps[*]:-}")"
 
   if [[ "$TAILSCALE_MODE" == "prompt" ]]; then
     if prompt_yes_no "Configure Tailscale VPN on this host (skippable)?" "N"; then
@@ -173,8 +188,6 @@ if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
       LAZYDOCKER_MODE="skip"
     fi
   fi
-
-  HOST_IP="$(prompt_with_default "Host LAN/Tailscale IP for service links" "$HOST_IP")"
 fi
 
 validate_uint "$PUID" || { echo "Invalid PUID: $PUID" >&2; exit 1; }
@@ -236,17 +249,18 @@ COMPOSE_PROFILES="$(IFS=','; echo "${PROFILES_ARR[*]:-}")"
 # Optional host-side Tailscale setup
 TAILSCALE_ENABLED=0
 if [[ "$TAILSCALE_MODE" == "enable" ]]; then
-  dash_port="$GLANCE_PORT"
-  [[ "$DASHBOARD" == "homarr" ]] && dash_port="$HOMARR_PORT"
-  [[ "$DASHBOARD" == "homer" ]] && dash_port="$HOMER_PORT"
-  setup_tailscale_host "$TAILSCALE_AUTHKEY" "$NON_INTERACTIVE" "$dash_port"
+  setup_tailscale_host "$TAILSCALE_AUTHKEY" "$NON_INTERACTIVE"
   TAILSCALE_ENABLED=1
-  ts_ip="$(tailscale ip -4 2>/dev/null | head -n1 || true)"
-  if [[ -n "$ts_ip" ]]; then
-    if [[ "$NON_INTERACTIVE" -eq 1 ]] || prompt_yes_no "Use Tailscale IP (${ts_ip}) as HOST_IP?" "Y"; then
-      HOST_IP="$ts_ip"
+  TAILSCALE_DNS="$TAILSCALE_DETECTED_DNS"
+  if [[ -n "$TAILSCALE_DETECTED_IP" ]]; then
+    if [[ "$NON_INTERACTIVE" -eq 1 ]] || prompt_yes_no "Use Tailscale IP (${TAILSCALE_DETECTED_IP}) as primary HOST_IP for links & local DNS?" "Y"; then
+      HOST_IP="$TAILSCALE_DETECTED_IP"
     fi
   fi
+fi
+
+if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
+  HOST_IP="$(prompt_with_default "Confirm Host LAN/Tailscale IP for service links & local DNS" "$HOST_IP")"
 fi
 
 # Optional host-side LazyDocker installation
@@ -267,7 +281,7 @@ if [[ ",${COMPOSE_PROFILES}," == *",pihole,"* ]]; then
   ensure_dir "$PIHOLE_DNSMASQ_DIR" "$NON_INTERACTIVE" >/dev/null
   if [[ -z "$PIHOLE_PASSWORD" ]]; then
     PIHOLE_PASSWORD="$(generate_random_secret 12)"
-    echo "Generated Pi-hole web password."
+    echo "Generated Pi-hole web password (saved to .env)."
   fi
 fi
 
@@ -293,7 +307,7 @@ if [[ ",${COMPOSE_PROFILES}," == *",rclone,"* ]]; then
   ensure_dir "$CLOUD_DATA_DIR" "$NON_INTERACTIVE" >/dev/null
   if [[ -z "$RCLONE_PASS" ]]; then
     RCLONE_PASS="$(generate_random_secret 12)"
-    echo "Generated Rclone WebUI password."
+    echo "Generated Rclone WebUI password (saved to .env)."
   fi
 fi
 
@@ -309,6 +323,12 @@ if [[ ",${COMPOSE_PROFILES}," == *",caddy,"* ]]; then
   ensure_dir "${ROOT_DIR}/data/caddy/data" 1 >/dev/null
   ensure_dir "${ROOT_DIR}/data/caddy/config" 1 >/dev/null
 fi
+
+JELLYFIN_PUB_URL="http://${HOST_IP}:${JELLYFIN_PORT}"
+if [[ "$USE_CADDY" == "1" && "$HOMELAB_DOMAIN" != "localhost" ]]; then
+  JELLYFIN_PUB_URL="http://jellyfin.${HOMELAB_DOMAIN}"
+fi
+
 upsert_env_var "$ENV_FILE" "COMPOSE_PROFILES" "$COMPOSE_PROFILES"
 upsert_env_var "$ENV_FILE" "HOST_IP" "$HOST_IP"
 upsert_env_var "$ENV_FILE" "HOMELAB_DOMAIN" "$HOMELAB_DOMAIN"
@@ -332,7 +352,7 @@ upsert_env_var "$ENV_FILE" "PIHOLE_ETC_DIR" "$PIHOLE_ETC_DIR"
 upsert_env_var "$ENV_FILE" "PIHOLE_DNSMASQ_DIR" "$PIHOLE_DNSMASQ_DIR"
 upsert_env_var "$ENV_FILE" "JELLYFIN_PORT" "$JELLYFIN_PORT"
 upsert_env_var "$ENV_FILE" "JELLYFIN_MEDIA_DIR" "$JELLYFIN_MEDIA_DIR"
-upsert_env_var "$ENV_FILE" "JELLYFIN_PUBLISHED_URL" "http://${HOST_IP}:${JELLYFIN_PORT}"
+upsert_env_var "$ENV_FILE" "JELLYFIN_PUBLISHED_URL" "$JELLYFIN_PUB_URL"
 upsert_env_var "$ENV_FILE" "NAVIDROME_PORT" "$NAVIDROME_PORT"
 upsert_env_var "$ENV_FILE" "NAVIDROME_MUSIC_DIR" "$NAVIDROME_MUSIC_DIR"
 upsert_env_var "$ENV_FILE" "NAVIDROME_PLAYLISTS_DIR" "$NAVIDROME_PLAYLISTS_DIR"
@@ -342,8 +362,9 @@ upsert_env_var "$ENV_FILE" "RCLONE_USER" "$RCLONE_USER"
 upsert_env_var "$ENV_FILE" "RCLONE_PASS" "$RCLONE_PASS"
 upsert_env_var "$ENV_FILE" "CLOUD_DATA_DIR" "$CLOUD_DATA_DIR"
 upsert_env_var "$ENV_FILE" "TAILSCALE_ENABLED" "$TAILSCALE_ENABLED"
+upsert_env_var "$ENV_FILE" "TAILSCALE_DNS" "$TAILSCALE_DNS"
 
-# Generate Glance, Homer, Caddyfile, and optional Scrutiny devices override
+# Generate Glance, Homer, Caddyfile, free local DNS configs, and hardware/FUSE overrides
 "${ROOT_DIR}/scripts/generate-configs.sh" "$ENV_FILE"
 
 COMPOSE_ARGS=(--env-file "$ENV_FILE" -f "${ROOT_DIR}/compose.yml")
@@ -357,6 +378,13 @@ fi
 if [[ "$SKIP_UP" -eq 1 ]]; then
   echo "SKIP_UP=1: generated ${ENV_FILE} and service configs for profiles: ${COMPOSE_PROFILES:-none}"
   exit 0
+fi
+
+# Optional /etc/hosts update when Pi-hole is not used
+if [[ "$USE_CADDY" == "1" && "$HOMELAB_DOMAIN" != "localhost" && ",${COMPOSE_PROFILES}," != *",pihole,"* ]]; then
+  if [[ "$WRITE_HOSTS_MODE" == "enable" ]] || { [[ "$WRITE_HOSTS_MODE" == "prompt" && "$NON_INTERACTIVE" -eq 0 ]] && prompt_yes_no "Pi-hole is not selected. Add *.${HOMELAB_DOMAIN} entries to /etc/hosts on this machine?" "Y"; }; then
+    upsert_etc_hosts_block "${ROOT_DIR}/generated/hosts.snippet"
+  fi
 fi
 
 ensure_docker_running
@@ -378,6 +406,53 @@ if [[ -n "$unrelated" ]]; then
   done <<< "$unrelated"
 fi
 
+# Link Tailscale HTTPS (tailscale serve) to Caddy / active services after containers are up
+if [[ "$TAILSCALE_ENABLED" -eq 1 ]]; then
+  dash_port=""
+  [[ "$DASHBOARD" == "glance" ]] && dash_port="$GLANCE_PORT"
+  [[ "$DASHBOARD" == "homarr" ]] && dash_port="$HOMARR_PORT"
+  [[ "$DASHBOARD" == "homer" ]] && dash_port="$HOMER_PORT"
+
+  if [[ "$TAILSCALE_SERVE_MODE" == "enable" ]] || { [[ "$TAILSCALE_SERVE_MODE" == "prompt" && "$NON_INTERACTIVE" -eq 0 ]] && prompt_yes_no "Link Tailscale HTTPS (tailscale serve) to Caddy and selected services?" "Y"; }; then
+    configure_tailscale_serve "$USE_CADDY" "$CADDY_HTTP_PORT" "$dash_port" "$COMPOSE_PROFILES" "$PIHOLE_PORT" "$JELLYFIN_PORT" "$NAVIDROME_PORT" "$SCRUTINY_PORT" "$RCLONE_PORT"
+  fi
+fi
+
+# Interactive Rclone cloud authentication & optional live mount/sync
+if [[ "$NON_INTERACTIVE" -eq 0 && ",${COMPOSE_PROFILES}," == *",rclone,"* ]]; then
+  echo ""
+  echo "=== Rclone Online Cloud Disk Setup ==="
+  existing_remotes="$("${DOCKER_CMD[@]}" exec rclone rclone listremotes 2>/dev/null || true)"
+  if [[ -n "$existing_remotes" ]]; then
+    echo "Existing Rclone remotes:"
+    echo "$existing_remotes"
+  else
+    echo "No cloud remotes configured yet (Google Drive, Dropbox, iCloud, OneDrive, S3, etc.)."
+  fi
+
+  if prompt_yes_no "Authenticate/add a cloud storage remote interactively now?" "Y"; then
+    echo "Tip: On a headless/SSH server, select 'n' for auto-config during OAuth and run 'rclone authorize <provider>' on your laptop to paste the token."
+    "${DOCKER_CMD[@]}" exec -it rclone rclone config
+    existing_remotes="$("${DOCKER_CMD[@]}" exec rclone rclone listremotes 2>/dev/null || true)"
+  fi
+
+  if [[ -n "$existing_remotes" && -f "${ROOT_DIR}/generated/compose.rclone-fuse.yml" ]]; then
+    if prompt_yes_no "Mount a configured remote live into ${CLOUD_DATA_DIR} inside the rclone container?" "N"; then
+      echo "Available remotes:"
+      echo "$existing_remotes"
+      first_remote="$(printf '%s\n' "$existing_remotes" | head -n1)"
+      remote_pick="$(prompt_with_default "Remote name to mount (include trailing ':')" "$first_remote")"
+      mount_sub="$(echo "${remote_pick%:}" | tr -cd '[:alnum:]_-')"
+      mount_sub="$(prompt_with_default "Folder name inside ${CLOUD_DATA_DIR}" "${mount_sub:-cloud}")"
+      mkdir -p "${CLOUD_DATA_DIR}/${mount_sub}"
+      "${DOCKER_CMD[@]}" exec rclone sh -c 'grep -q "^user_allow_other" /etc/fuse.conf 2>/dev/null || echo "user_allow_other" >> /etc/fuse.conf'
+      "${DOCKER_CMD[@]}" exec rclone rclone mount "${remote_pick}" "/data/${mount_sub}" \
+        --vfs-cache-mode writes --allow-other --uid "${PUID}" --gid "${PGID}" --daemon
+      echo "Mounted ${remote_pick} -> ${CLOUD_DATA_DIR}/${mount_sub} (visible at /cloud/${mount_sub} in Jellyfin/Navidrome)."
+    fi
+  fi
+fi
+
 echo ""
 echo "=== my-home-server Active ==="
 echo "Selected profiles: ${COMPOSE_PROFILES:-none}"
@@ -388,9 +463,18 @@ elif [[ "$DASHBOARD" == "homarr" ]]; then
 elif [[ "$DASHBOARD" == "homer" ]]; then
   echo "Homer Dashboard:  http://${HOST_IP}:${HOMER_PORT}"
 fi
+if [[ "$USE_CADDY" == "1" && "$HOMELAB_DOMAIN" != "localhost" ]]; then
+  echo "Local Domain:     http://home.${HOMELAB_DOMAIN}"
+fi
+if [[ "$TAILSCALE_ENABLED" -eq 1 && -n "$TAILSCALE_DNS" ]]; then
+  echo "Tailscale HTTPS:  https://${TAILSCALE_DNS}"
+fi
+if [[ ",${COMPOSE_PROFILES}," == *",pihole,"* && "$HOMELAB_DOMAIN" != "localhost" ]]; then
+  echo "Free Local DNS:   Pi-hole wildcard active for *.${HOMELAB_DOMAIN} -> ${HOST_IP}"
+  echo "                  Point your router DNS (LAN) or Tailscale Split DNS (${HOMELAB_DOMAIN}) to ${HOST_IP}."
+fi
 if [[ ",${COMPOSE_PROFILES}," == *",rclone,"* ]]; then
   echo "Rclone WebUI:     http://${HOST_IP}:${RCLONE_PORT} (user: ${RCLONE_USER})"
-  echo "Add Google Drive / Dropbox / iCloud / OneDrive / S3 remotes via:"
-  echo "  docker exec -it rclone rclone config"
+  echo "Add/edit cloud remotes anytime via: docker exec -it rclone rclone config"
 fi
 echo "Note: Unrelated Docker containers outside my-home-server were left untouched."

@@ -237,6 +237,27 @@ upsert_env_var() {
   mv "$tmp_file" "$env_file"
 }
 
+detect_tailscale_dns() {
+  command -v tailscale >/dev/null 2>&1 || return 0
+  if command -v python3 >/dev/null 2>&1; then
+    tailscale status --json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    dns = (data.get("Self") or {}).get("DNSName") or ""
+    print(dns.rstrip("."))
+except Exception:
+    pass
+' || true
+  fi
+}
+
+# Used by caller scripts (install.sh)
+# shellcheck disable=SC2034
+TAILSCALE_DETECTED_IP=""
+# shellcheck disable=SC2034
+TAILSCALE_DETECTED_DNS=""
+
 setup_tailscale_host() {
   local auth_key="${1:-}"
   local non_interactive="${2:-0}"
@@ -246,27 +267,122 @@ setup_tailscale_host() {
     curl -fsSL https://tailscale.com/install.sh | sh
   fi
 
+  local need_login=0
   if ! tailscale status >/dev/null 2>&1; then
-    echo "Connecting host to Tailscale..."
-    if [[ -n "$auth_key" ]]; then
-      sudo tailscale up --auth-key="$auth_key"
-    else
-      sudo tailscale up
+    need_login=1
+  elif [[ "$non_interactive" -eq 0 ]]; then
+    echo "Tailscale appears connected on this host."
+    if ! prompt_yes_no "Keep current Tailscale connection?" "Y"; then
+      need_login=1
     fi
-  else
-    echo "Tailscale is already connected."
   fi
 
-  local ts_ip
-  ts_ip="$(tailscale ip -4 2>/dev/null | head -n1 || true)"
-  if [[ -n "$ts_ip" ]]; then
-    echo "Detected Tailscale IPv4: ${ts_ip}"
+  if [[ "$need_login" -eq 1 ]]; then
+    local -a ts_args=()
+    if [[ -n "$auth_key" ]]; then
+      ts_args+=(--auth-key="$auth_key")
+    elif [[ "$non_interactive" -eq 0 ]]; then
+      echo "Tailscale login method:"
+      echo "  1) Browser login link (interactive) [default]"
+      echo "  2) Paste Tailscale auth key"
+      local auth_choice
+      auth_choice="$(prompt_with_default "Login option" "1")"
+      if [[ "$auth_choice" == "2" ]]; then
+        read -r -s -p "Enter Tailscale auth key: " auth_key
+        echo >&2
+        [[ -n "$auth_key" ]] && ts_args+=(--auth-key="$auth_key")
+      fi
+      if prompt_yes_no "Enable Tailscale SSH access on this host (--ssh)?" "N"; then
+        ts_args+=(--ssh)
+      fi
+    fi
+    echo "Connecting host to Tailscale..."
+    sudo tailscale up "${ts_args[@]}"
   fi
 
-  if [[ "$non_interactive" -eq 0 ]] && prompt_yes_no "Expose dashboard privately over Tailscale HTTPS (tailscale serve)?" "N"; then
-    local serve_port="${3:-3000}"
-    sudo tailscale serve --bg "http://127.0.0.1:${serve_port}" || echo "Warning: tailscale serve failed; ensure HTTPS is enabled in your tailnet." >&2
+  # shellcheck disable=SC2034
+  TAILSCALE_DETECTED_IP="$(tailscale ip -4 2>/dev/null | head -n1 || true)"
+  # shellcheck disable=SC2034
+  TAILSCALE_DETECTED_DNS="$(detect_tailscale_dns)"
+  [[ -n "$TAILSCALE_DETECTED_IP" ]] && echo "Detected Tailscale IPv4: ${TAILSCALE_DETECTED_IP}"
+  [[ -n "$TAILSCALE_DETECTED_DNS" ]] && echo "Detected Tailscale MagicDNS: ${TAILSCALE_DETECTED_DNS}"
+}
+
+configure_tailscale_serve() {
+  local use_caddy="${1:-0}"
+  local caddy_port="${2:-80}"
+  local dash_port="${3:-}"
+  local profiles="${4:-}"
+  local pihole_port="${5:-8080}"
+  local jellyfin_port="${6:-8096}"
+  local navidrome_port="${7:-4533}"
+  local scrutiny_port="${8:-8086}"
+  local rclone_port="${9:-5572}"
+
+  command -v tailscale >/dev/null 2>&1 || return 0
+
+  if [[ "$use_caddy" == "1" ]]; then
+    echo "Linking Tailscale HTTPS (443) -> Caddy (127.0.0.1:${caddy_port})..."
+    sudo tailscale serve --bg --https=443 "http://127.0.0.1:${caddy_port}" || {
+      echo "Warning: tailscale serve failed for Caddy; ensure HTTPS certificates are enabled in your tailnet." >&2
+      return 0
+    }
+    if [[ ",${profiles}," == *",pihole,"* ]]; then
+      sudo tailscale serve --bg --https="${pihole_port}" "http://127.0.0.1:${pihole_port}" >/dev/null 2>&1 || true
+    fi
+    if [[ ",${profiles}," == *",jellyfin,"* ]]; then
+      sudo tailscale serve --bg --https="${jellyfin_port}" "http://127.0.0.1:${jellyfin_port}" >/dev/null 2>&1 || true
+    fi
+    if [[ ",${profiles}," == *",navidrome,"* ]]; then
+      sudo tailscale serve --bg --https="${navidrome_port}" "http://127.0.0.1:${navidrome_port}" >/dev/null 2>&1 || true
+    fi
+    if [[ ",${profiles}," == *",scrutiny,"* ]]; then
+      sudo tailscale serve --bg --https="${scrutiny_port}" "http://127.0.0.1:${scrutiny_port}" >/dev/null 2>&1 || true
+    fi
+    if [[ ",${profiles}," == *",rclone,"* ]]; then
+      sudo tailscale serve --bg --https="${rclone_port}" "http://127.0.0.1:${rclone_port}" >/dev/null 2>&1 || true
+    fi
+  elif [[ -n "$dash_port" ]]; then
+    echo "Linking Tailscale HTTPS (443) -> Dashboard (127.0.0.1:${dash_port})..."
+    sudo tailscale serve --bg --https=443 "http://127.0.0.1:${dash_port}" || {
+      echo "Warning: tailscale serve failed; ensure HTTPS certificates are enabled in your tailnet." >&2
+    }
   fi
+}
+
+upsert_etc_hosts_block() {
+  local snippet_file="$1"
+  [[ -f "$snippet_file" ]] || return 0
+  local tmp_file
+  tmp_file="$(mktemp)"
+  awk '
+    /^# BEGIN my-home-server$/ { skip=1; next }
+    /^# END my-home-server$/ { skip=0; next }
+    !skip { print }
+  ' /etc/hosts > "$tmp_file"
+  {
+    echo "# BEGIN my-home-server"
+    cat "$snippet_file"
+    echo "# END my-home-server"
+  } >> "$tmp_file"
+  sudo cp "$tmp_file" /etc/hosts
+  rm -f "$tmp_file"
+  echo "Updated /etc/hosts with local domain entries."
+}
+
+remove_etc_hosts_block() {
+  [[ -f /etc/hosts ]] || return 0
+  grep -Fq "# BEGIN my-home-server" /etc/hosts || return 0
+  local tmp_file
+  tmp_file="$(mktemp)"
+  awk '
+    /^# BEGIN my-home-server$/ { skip=1; next }
+    /^# END my-home-server$/ { skip=0; next }
+    !skip { print }
+  ' /etc/hosts > "$tmp_file"
+  sudo cp "$tmp_file" /etc/hosts
+  rm -f "$tmp_file"
+  echo "Removed my-home-server entries from /etc/hosts."
 }
 
 install_lazydocker_host() {
