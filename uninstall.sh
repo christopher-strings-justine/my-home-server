@@ -65,7 +65,7 @@ if [[ "${TARGET^^}" == "ALL" ]]; then
   rm -rf "${ROOT_DIR}/generated"
   [[ -f "${ROOT_DIR}/.env" ]] && rm -f "${ROOT_DIR}/.env"
   if [[ "$REMOVE_DATA" -eq 1 ]]; then
-    rm -rf "${ROOT_DIR}/data/pihole" "${ROOT_DIR}/data/scrutiny" "${ROOT_DIR}/data/jellyfin" \
+    rm -rf "${ROOT_DIR}/data/scrutiny" "${ROOT_DIR}/data/jellyfin" \
            "${ROOT_DIR}/data/navidrome" "${ROOT_DIR}/data/caddy" "${ROOT_DIR}/data/homarr" \
            "${ROOT_DIR}/data/rclone"
   fi

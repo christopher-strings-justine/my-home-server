@@ -50,12 +50,11 @@ menu_services() {
   while true; do
     echo ""
     echo "=== 2) Toggle Services (strictly ONLY checked items will run) ==="
-    local -a keys=("caddy" "pihole" "jellyfin" "navidrome" "scrutiny" "rclone")
+    local -a keys=("caddy" "jellyfin" "navidrome" "scrutiny" "rclone")
     local -a descs=(
       "Caddy Reverse Proxy (subdomains + Tailscale HTTPS)"
-      "Pi-hole DNS Ad-Blocker (free wildcard local DNS)"
-      "Jellyfin Media Server"
-      "Navidrome Music Server (Symfonium compatible)"
+      "Jellyfin Media Server (defaults to OS Videos folder)"
+      "Navidrome Music Server (defaults to OS Music folder, Symfonium)"
       "Scrutiny S.M.A.R.T. Disk Health"
       "Rclone Online Cloud Disks (Drive, Dropbox, iCloud, S3)"
     )
@@ -70,11 +69,11 @@ menu_services() {
     read -r -p "Toggle numbers (e.g. '1 2 3'), a, n, or b: " input
     case "${input,,}" in
       b|"") return 0 ;;
-      a|all) APPS_LIST="caddy,pihole,jellyfin,navidrome,scrutiny,rclone" ;;
+      a|all) APPS_LIST="caddy,jellyfin,navidrome,scrutiny,rclone" ;;
       n|none) APPS_LIST="" ;;
       *)
         for tok in $input; do
-          if [[ "$tok" =~ ^[1-6]$ ]]; then
+          if [[ "$tok" =~ ^[1-5]$ ]]; then
             toggle_service "${keys[$((tok - 1))]}"
           fi
         done
@@ -91,27 +90,45 @@ menu_local_dns() {
     echo ""
     echo "=== 3) URL Mode & Free Local-Only DNS ==="
     echo "  URL Mode: ${URL_MODE} (direct = IP:port/Tailscale, custom-dns = *.${HOMELAB_DOMAIN})"
-    echo "  1) URL Mode: direct        (recommended - avoids Server Not Found on browser/Symfonium)"
-    echo "  2) URL Mode: custom-dns    (uses *.${HOMELAB_DOMAIN}; requires client/router Pi-hole DNS)"
-    echo "  3) Domain Preset: home.arpa"
-    echo "  4) Domain Preset: mylab.lan"
-    echo "  5) Custom any-name domain  (current: ${HOMELAB_DOMAIN})"
-    echo "  6) /etc/hosts fallback     : ${hosts_mode} (used when Pi-hole is off)"
+    echo "  1) URL Mode: direct        (IP:port / Tailscale HTTPS)"
+    echo "  2) URL Mode: custom-dns    (uses *.${HOMELAB_DOMAIN} via Caddy + /etc/hosts)"
+    echo "  3) Domain Preset: home.arpa (activates custom-dns)"
+    echo "  4) Domain Preset: mylab.lan (activates custom-dns)"
+    echo "  5) Custom any-name domain  (current: ${HOMELAB_DOMAIN}; activates custom-dns)"
+    echo "  6) /etc/hosts entries      : ${hosts_mode}"
     echo "  b) Back"
     local choice
     read -r -p "Select option: " choice
     case "${choice,,}" in
       b|"") return 0 ;;
       1) URL_MODE="direct" ;;
-      2) URL_MODE="custom-dns" ;;
-      3) HOMELAB_DOMAIN="home.arpa"; DOMAIN_EXPLICIT=1 ;;
-      4) HOMELAB_DOMAIN="mylab.lan"; DOMAIN_EXPLICIT=1 ;;
+      2)
+        [[ "$HOMELAB_DOMAIN" == "localhost" ]] && HOMELAB_DOMAIN="home.arpa"
+        URL_MODE="custom-dns"
+        service_is_selected "caddy" || toggle_service "caddy"
+        [[ "$WRITE_HOSTS_MODE" == "prompt" ]] && WRITE_HOSTS_MODE="enable"
+        ;;
+      3)
+        HOMELAB_DOMAIN="home.arpa"; DOMAIN_EXPLICIT=1; URL_MODE="custom-dns"
+        service_is_selected "caddy" || toggle_service "caddy"
+        [[ "$WRITE_HOSTS_MODE" == "prompt" ]] && WRITE_HOSTS_MODE="enable"
+        ;;
+      4)
+        HOMELAB_DOMAIN="mylab.lan"; DOMAIN_EXPLICIT=1; URL_MODE="custom-dns"
+        service_is_selected "caddy" || toggle_service "caddy"
+        [[ "$WRITE_HOSTS_MODE" == "prompt" ]] && WRITE_HOSTS_MODE="enable"
+        ;;
       5)
         HOMELAB_DOMAIN="$(prompt_with_default "Enter custom local domain" "$HOMELAB_DOMAIN")"
         DOMAIN_EXPLICIT=1
+        if [[ "$HOMELAB_DOMAIN" != "localhost" ]]; then
+          URL_MODE="custom-dns"
+          service_is_selected "caddy" || toggle_service "caddy"
+          [[ "$WRITE_HOSTS_MODE" == "prompt" ]] && WRITE_HOSTS_MODE="enable"
+        fi
         ;;
       6)
-        if prompt_yes_no "Write *.${HOMELAB_DOMAIN} entries to /etc/hosts when Pi-hole is disabled?" "Y"; then
+        if prompt_yes_no "Write *.${HOMELAB_DOMAIN} entries to /etc/hosts?" "Y"; then
           WRITE_HOSTS_MODE="enable"
         else
           WRITE_HOSTS_MODE="skip"
@@ -128,7 +145,7 @@ menu_network() {
     echo "  1) Host IP           : ${HOST_IP}"
     echo "  2) Docker Subnet     : ${HOMELAB_SUBNET}"
     echo "  3) Dashboard Ports   : Glance=${GLANCE_PORT}, Homarr=${HOMARR_PORT}, Homer=${HOMER_PORT}"
-    echo "  4) Service Ports     : Caddy=${CADDY_HTTP_PORT}/${CADDY_HTTPS_PORT}, Pi-hole=${PIHOLE_PORT} (DNS ${PIHOLE_DNS_PORT}), Jellyfin=${JELLYFIN_PORT}, Navidrome=${NAVIDROME_PORT}, Rclone=${RCLONE_PORT}, Scrutiny=${SCRUTINY_PORT}"
+    echo "  4) Service Ports     : Caddy=${CADDY_HTTP_PORT}/${CADDY_HTTPS_PORT}, Jellyfin=${JELLYFIN_PORT}, Navidrome=${NAVIDROME_PORT}, Rclone=${RCLONE_PORT}, Scrutiny=${SCRUTINY_PORT}"
     echo "  b) Back"
     local choice
     read -r -p "Select option: " choice
@@ -144,8 +161,6 @@ menu_network() {
       4)
         CADDY_HTTP_PORT="$(prompt_with_default "Caddy HTTP port" "$CADDY_HTTP_PORT")"
         CADDY_HTTPS_PORT="$(prompt_with_default "Caddy HTTPS port" "$CADDY_HTTPS_PORT")"
-        PIHOLE_PORT="$(prompt_with_default "Pi-hole web port" "$PIHOLE_PORT")"
-        PIHOLE_DNS_PORT="$(prompt_with_default "Pi-hole DNS port" "$PIHOLE_DNS_PORT")"
         JELLYFIN_PORT="$(prompt_with_default "Jellyfin port" "$JELLYFIN_PORT")"
         NAVIDROME_PORT="$(prompt_with_default "Navidrome port" "$NAVIDROME_PORT")"
         RCLONE_PORT="$(prompt_with_default "Rclone WebUI port" "$RCLONE_PORT")"
@@ -312,32 +327,29 @@ menu_tailscale() {
 
 menu_credentials() {
   while true; do
-    local ph="auto" rc="auto" jf="unset" nd="unset"
-    [[ -n "$PIHOLE_PASSWORD" ]] && ph="custom set"
+    local rc="auto" jf="unset" nd="unset"
     [[ -n "$RCLONE_PASS" ]] && rc="custom set"
     [[ -n "$JELLYFIN_API_KEY" ]] && jf="set"
     [[ -n "$NAVIDROME_USER" && -n "$NAVIDROME_PASS" ]] && nd="set (${NAVIDROME_USER})"
     echo ""
     echo "=== 9) Credentials & API Keys ==="
-    echo "  1) Pi-hole Web Password   : ${ph}"
-    echo "  2) Rclone WebUI Login     : user=${RCLONE_USER}, pass=${rc}"
-    echo "  3) Jellyfin API Key       : ${jf}"
-    echo "  4) Navidrome Login        : ${nd}"
+    echo "  1) Rclone WebUI Login     : user=${RCLONE_USER}, pass=${rc}"
+    echo "  2) Jellyfin API Key       : ${jf}"
+    echo "  3) Navidrome Login        : ${nd}"
     echo "  b) Back"
     local choice
     read -r -p "Select option: " choice
     case "${choice,,}" in
       b|"") return 0 ;;
-      1) PIHOLE_PASSWORD="$(prompt_password_confirm "Pi-hole web password")" ;;
-      2)
+      1)
         RCLONE_USER="$(prompt_with_default "Rclone WebUI username" "$RCLONE_USER")"
         RCLONE_PASS="$(prompt_password_confirm "Rclone WebUI password")"
         ;;
-      3)
+      2)
         read -r -s -p "Enter Jellyfin API key: " JELLYFIN_API_KEY
         echo >&2
         ;;
-      4)
+      3)
         NAVIDROME_USER="$(prompt_with_default "Navidrome username" "${NAVIDROME_USER:-admin}")"
         read -r -s -p "Enter Navidrome password: " NAVIDROME_PASS
         echo >&2
@@ -385,10 +397,6 @@ export_state_to_json() {
   MHS_NAVIDROME_PASS="$NAVIDROME_PASS" \
   MHS_HOMARR_PORT="$HOMARR_PORT" \
   MHS_HOMER_PORT="$HOMER_PORT" \
-  MHS_PIHOLE_PORT="$PIHOLE_PORT" \
-  MHS_PIHOLE_DNS_BIND_IP="$PIHOLE_DNS_BIND_IP" \
-  MHS_PIHOLE_DNS_PORT="$PIHOLE_DNS_PORT" \
-  MHS_PIHOLE_PASSWORD="$PIHOLE_PASSWORD" \
   MHS_JELLYFIN_PORT="$JELLYFIN_PORT" \
   MHS_JELLYFIN_MEDIA_DIR="$JELLYFIN_MEDIA_DIR" \
   MHS_NAVIDROME_PORT="$NAVIDROME_PORT" \
@@ -470,7 +478,7 @@ run_archinstall_menu() {
     HOMELAB_DOMAIN="home.arpa"
   fi
   if [[ "$APPS_SET_EXPLICIT" -eq 0 && -z "$APPS_LIST" ]]; then
-    APPS_LIST="caddy,pihole,jellyfin,navidrome"
+    APPS_LIST="caddy,jellyfin,navidrome"
   fi
   [[ "$TAILSCALE_MODE" == "prompt" ]] && TAILSCALE_MODE="skip"
   [[ "$LAZYDOCKER_MODE" == "prompt" ]] && LAZYDOCKER_MODE="skip"
@@ -500,7 +508,7 @@ run_archinstall_menu() {
       "$JELLYFIN_MEDIA_DIR" "$NAVIDROME_MUSIC_DIR" "$CLOUD_DATA_DIR"
     printf '  7) Tailscale VPN        : %s\n' "$ts_summary"
     printf '  8) LazyDocker Host TUI  : %s\n' "$LAZYDOCKER_MODE"
-    printf '  9) Credentials & Keys   : Rclone=%s | Pi-hole/Jellyfin/Navidrome\n' "$RCLONE_USER"
+    printf '  9) Credentials & Keys   : Rclone=%s | Jellyfin/Navidrome\n' "$RCLONE_USER"
     printf ' 10) Phone Hub QR Codes   : %s\n' "$qr_summary"
     echo "----------------------------------------------------------"
     echo "  i / 0) Install & Start selected containers"

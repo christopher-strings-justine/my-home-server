@@ -56,16 +56,10 @@ NAVIDROME_USER=""
 NAVIDROME_PASS=""
 HOMARR_PORT="7575"
 HOMER_PORT="8085"
-PIHOLE_PORT="8080"
-PIHOLE_DNS_PORT="53"
-PIHOLE_DNS_BIND_IP="0.0.0.0"
-PIHOLE_PASSWORD=""
-PIHOLE_ETC_DIR="${ROOT_DIR}/data/pihole/etc-pihole"
-PIHOLE_DNSMASQ_DIR="${ROOT_DIR}/data/pihole/etc-dnsmasq.d"
 JELLYFIN_PORT="8096"
-JELLYFIN_MEDIA_DIR="${ROOT_DIR}/data/media"
+JELLYFIN_MEDIA_DIR="$(detect_default_videos_dir)"
 NAVIDROME_PORT="4533"
-NAVIDROME_MUSIC_DIR="${ROOT_DIR}/data/music"
+NAVIDROME_MUSIC_DIR="$(detect_default_music_dir)"
 NAVIDROME_PLAYLISTS_DIR="${ROOT_DIR}/data/playlists"
 SCRUTINY_PORT="8086"
 RCLONE_PORT="5572"
@@ -89,7 +83,7 @@ Options:
   --no-tui                     Force plain numbered CLI menu instead of split-pane TUI
   --skip-up                    Generate .env & configs without starting containers
   --dashboard NAME             Dashboard: glance (default), homarr, homer, or none
-  --apps LIST                  Comma-separated services: caddy,pihole,jellyfin,navidrome,scrutiny,rclone
+  --apps LIST                  Comma-separated services: caddy,jellyfin,navidrome,scrutiny,rclone
   --url-mode MODE              direct (IP:port/Tailscale, default) or custom-dns (*.<domain>)
   --host-ip IP                 Host LAN or Tailscale IP (default: auto-detected)
   --domain DOMAIN              Free local domain (e.g. home.arpa, mylab.lan)
@@ -104,20 +98,19 @@ Options:
   --tailscale-authkey KEY      Tailscale auth key for non-interactive login
   --tailscale-serve            Link Tailscale HTTPS (tailscale serve) to Caddy/services
   --skip-tailscale-serve       Skip tailscale serve configuration
-  --write-hosts                Write local domain entries to /etc/hosts (when Pi-hole not used)
+  --write-hosts                Write local domain entries to /etc/hosts
   --skip-hosts                 Do not modify /etc/hosts
   --qr                         Print terminal Phone Connect / Tailscale QR after install
   --skip-qr                    Do not print terminal QR codes
   --print-qr                   Print Phone Connect QR & app endpoints for existing .env and exit
   --lazydocker                 Install host-side LazyDocker TUI
   --skip-lazydocker            Skip LazyDocker installation
-  --jellyfin-media-dir PATH    Media directory for Jellyfin
-  --navidrome-music-dir PATH   Music directory for Navidrome
+  --jellyfin-media-dir PATH    Media directory for Jellyfin (default: OS Videos/Movies folder)
+  --navidrome-music-dir PATH   Music directory for Navidrome (default: OS Music folder)
   --navidrome-playlists-dir P  Playlists directory for Navidrome
   --cloud-data-dir PATH        Shared cloud sync/mount directory for Rclone
   --rclone-user USER           Rclone WebUI username (default: admin)
   --rclone-pass PASS           Rclone WebUI password (default: auto-generated)
-  --pihole-password PASS       Pi-hole web password (default: auto-generated)
   --weather-location LOC       Glance Weather widget city/location
   --weather-units UNIT         Glance Weather units: metric or imperial
   --hour-format FMT            Glance clock/weather format: 24h or 12h
@@ -168,7 +161,6 @@ while [[ $# -gt 0 ]]; do
     --cloud-data-dir) CLOUD_DATA_DIR="${2:?missing value}"; shift 2 ;;
     --rclone-user) RCLONE_USER="${2:?missing value}"; shift 2 ;;
     --rclone-pass) RCLONE_PASS="${2:?missing value}"; shift 2 ;;
-    --pihole-password) PIHOLE_PASSWORD="${2:?missing value}"; shift 2 ;;
     --weather-location) GLANCE_WEATHER_LOCATION="${2:?missing value}"; shift 2 ;;
     --weather-units) GLANCE_WEATHER_UNITS="${2:?missing value}"; shift 2 ;;
     --hour-format) GLANCE_HOUR_FORMAT="${2:?missing value}"; shift 2 ;;
@@ -198,7 +190,6 @@ read_existing_env_var() {
 
 preserve_existing_secrets() {
   if [[ -z "$HOMARR_ENCRYPTION_KEY" ]]; then HOMARR_ENCRYPTION_KEY="$(read_existing_env_var HOMARR_ENCRYPTION_KEY)"; fi
-  if [[ -z "$PIHOLE_PASSWORD" ]]; then PIHOLE_PASSWORD="$(read_existing_env_var PIHOLE_PASSWORD)"; fi
   if [[ -z "$RCLONE_PASS" ]]; then RCLONE_PASS="$(read_existing_env_var RCLONE_PASS)"; fi
   if [[ -z "$JELLYFIN_API_KEY" ]]; then JELLYFIN_API_KEY="$(read_existing_env_var JELLYFIN_API_KEY)"; fi
   if [[ -z "$JELLYFIN_USER" ]]; then JELLYFIN_USER="$(read_existing_env_var JELLYFIN_USER)"; fi
@@ -234,14 +225,14 @@ build_profiles_and_env() {
     app="$(echo "$app" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
     [[ -z "$app" ]] && continue
     case "$app" in
-      caddy|pihole|jellyfin|navidrome|scrutiny|rclone)
+      caddy|jellyfin|navidrome|scrutiny|rclone)
         if ! contains_item "$app" "${PROFILES_ARR[@]:-}"; then
           PROFILES_ARR+=("$app")
         fi
         ;;
       *)
         echo "Error: Unknown service in --apps: '$app'" >&2
-        echo "Allowed services: caddy, pihole, jellyfin, navidrome, scrutiny, rclone" >&2
+        echo "Allowed services: caddy, jellyfin, navidrome, scrutiny, rclone" >&2
         exit 1
         ;;
     esac
@@ -274,23 +265,6 @@ build_profiles_and_env() {
 
   ensure_dir "${ROOT_DIR}/data" >/dev/null
   ensure_dir "${ROOT_DIR}/generated" >/dev/null
-
-  PIHOLE_DNS_BIND_IP="0.0.0.0"
-  if [[ ",${COMPOSE_PROFILES}," == *",pihole,"* ]]; then
-    ensure_dir "$PIHOLE_ETC_DIR" >/dev/null
-    ensure_dir "$PIHOLE_DNSMASQ_DIR" >/dev/null
-    if [[ "$SKIP_UP" -eq 0 ]]; then
-      resolve_pihole_dns_binding "$HOST_IP" "$PIHOLE_DNS_PORT"
-      PIHOLE_DNS_BIND_IP="$PIHOLE_RESOLVED_BIND_IP"
-      PIHOLE_DNS_PORT="$PIHOLE_RESOLVED_PORT"
-      resolve_free_port "$SERVICE_BIND_IP" "$PIHOLE_PORT" "Pi-hole Web"
-      PIHOLE_PORT="$RESOLVED_FREE_PORT"
-    fi
-    if [[ -z "$PIHOLE_PASSWORD" ]]; then
-      PIHOLE_PASSWORD="$(generate_random_secret 12)"
-      echo "Generated Pi-hole web password (saved to .env)."
-    fi
-  fi
 
   if [[ ",${COMPOSE_PROFILES}," == *",jellyfin,"* ]]; then
     ensure_dir "${ROOT_DIR}/data/jellyfin/config" >/dev/null
@@ -414,12 +388,6 @@ build_profiles_and_env() {
   upsert_env_var "$ENV_FILE" "CADDY_HTTP_PORT" "$CADDY_HTTP_PORT"
   upsert_env_var "$ENV_FILE" "CADDY_HTTPS_BIND_IP" "$CADDY_HTTPS_BIND_IP"
   upsert_env_var "$ENV_FILE" "CADDY_HTTPS_PORT" "$CADDY_HTTPS_PORT"
-  upsert_env_var "$ENV_FILE" "PIHOLE_DNS_BIND_IP" "$PIHOLE_DNS_BIND_IP"
-  upsert_env_var "$ENV_FILE" "PIHOLE_DNS_PORT" "$PIHOLE_DNS_PORT"
-  upsert_env_var "$ENV_FILE" "PIHOLE_PORT" "$PIHOLE_PORT"
-  upsert_env_var "$ENV_FILE" "PIHOLE_PASSWORD" "$PIHOLE_PASSWORD"
-  upsert_env_var "$ENV_FILE" "PIHOLE_ETC_DIR" "$PIHOLE_ETC_DIR"
-  upsert_env_var "$ENV_FILE" "PIHOLE_DNSMASQ_DIR" "$PIHOLE_DNSMASQ_DIR"
   upsert_env_var "$ENV_FILE" "JELLYFIN_PORT" "$JELLYFIN_PORT"
   upsert_env_var "$ENV_FILE" "JELLYFIN_MEDIA_DIR" "$JELLYFIN_MEDIA_DIR"
   upsert_env_var "$ENV_FILE" "JELLYFIN_PUBLISHED_URL" "$JELLYFIN_PUB_URL"
@@ -542,7 +510,7 @@ execute_install_pipeline() {
       [[ -f "$ENV_FILE" ]] && down_args=(--env-file "$ENV_FILE" "${down_args[@]}")
       "${DOCKER_COMPOSE_CMD[@]}" "${down_args[@]}" || true
     fi
-    clear_stale_tailscale_serve_ports "$PIHOLE_PORT" "$JELLYFIN_PORT" "$NAVIDROME_PORT" "$SCRUTINY_PORT" "$RCLONE_PORT" 8080 8096 4533 8086 5572
+    clear_stale_tailscale_serve_ports "$JELLYFIN_PORT" "$NAVIDROME_PORT" "$SCRUTINY_PORT" "$RCLONE_PORT" 8096 4533 8086 5572
   fi
 
   build_profiles_and_env
@@ -560,8 +528,8 @@ execute_install_pipeline() {
     return 0
   fi
 
-  if [[ "$URL_MODE" == "custom-dns" && "$USE_CADDY" == "1" && "$HOMELAB_DOMAIN" != "localhost" && ",${COMPOSE_PROFILES}," != *",pihole,"* ]]; then
-    if [[ "$WRITE_HOSTS_MODE" == "enable" ]] || { [[ "$WRITE_HOSTS_MODE" == "prompt" && "$NON_INTERACTIVE" -eq 0 ]] && prompt_yes_no "Pi-hole is not selected. Add *.${HOMELAB_DOMAIN} entries to /etc/hosts on this machine?" "Y"; }; then
+  if [[ "$URL_MODE" == "custom-dns" && "$USE_CADDY" == "1" && "$HOMELAB_DOMAIN" != "localhost" ]]; then
+    if [[ "$WRITE_HOSTS_MODE" == "enable" ]] || [[ "$WRITE_HOSTS_MODE" == "prompt" && "$in_tui" -eq 1 ]] || { [[ "$WRITE_HOSTS_MODE" == "prompt" && "$NON_INTERACTIVE" -eq 0 && "$in_tui" -eq 0 ]] && prompt_yes_no "Add *.${HOMELAB_DOMAIN} entries to /etc/hosts on this machine?" "Y"; }; then
       upsert_etc_hosts_block "${ROOT_DIR}/generated/hosts.snippet"
     fi
   fi
@@ -574,7 +542,7 @@ execute_install_pipeline() {
   IFS=',' read -r -a RAW_PROFS <<< "$COMPOSE_PROFILES"
   for p in "${RAW_PROFS[@]:-}"; do
     case "$p" in
-      caddy|pihole|jellyfin|navidrome|scrutiny|rclone) BACKEND_SVCS+=("$p") ;;
+      caddy|jellyfin|navidrome|scrutiny|rclone) BACKEND_SVCS+=("$p") ;;
     esac
   done
   if [[ ${#BACKEND_SVCS[@]} -gt 0 ]]; then
@@ -638,9 +606,6 @@ execute_install_pipeline() {
   fi
   if [[ "$TAILSCALE_ENABLED" -eq 1 && -n "$TAILSCALE_DNS" ]]; then
     echo "Tailscale MagicDNS: https://${TAILSCALE_DNS}"
-  fi
-  if [[ ",${COMPOSE_PROFILES}," == *",pihole,"* && "$HOMELAB_DOMAIN" != "localhost" ]]; then
-    echo "Pi-hole DNS:      ${PIHOLE_DNS_BIND_IP}:${PIHOLE_DNS_PORT} (wildcard *.${HOMELAB_DOMAIN} -> ${HOST_IP})"
   fi
   if [[ "$in_tui" -eq 0 ]]; then
     print_important_summary "$ENV_FILE"

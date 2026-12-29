@@ -43,7 +43,7 @@ Pick **one** dashboard (or `none`):
 
 | Option | Image | Default Port | Notes |
 | --- | --- | --- | --- |
-| `glance` *(default)* | `glanceapp/glance:v0.8.4` | `3000` | Official 3-column layout: Calendar + **Hot News** (left), Hacker News/Lobsters + **Jellyfin Last Played & Most Viewed** + Reddit (center), Weather + Server Stats + **Navidrome Last Played Music** (right), plus `Homelab` monitor tab |
+| `glance` *(default)* | `glanceapp/glance:v0.8.4` | `3000` | Official 3-column layout: Clock + Calendar + **Hot News** (left), Hacker News/Lobsters + **Jellyfin Videos** + Community RSS (center), Weather + Server Stats + **Time, Day & Quote** (right), plus `Homelab` monitor tab |
 | `homarr` | `ghcr.io/homarr-labs/homarr:v1.14.0` | `7575` | Official Homarr dashboard (`HOMARR_ENCRYPTION_KEY` auto-generated) |
 | `homer` | `b4bz/homer:v25.03.2` | `8085` | Lightweight static dashboard generated from selected services |
 | `none` | — | — | Run services headless without any dashboard container |
@@ -53,10 +53,9 @@ Select any comma-separated combination:
 
 | Profile | Image | Default Port | Purpose |
 | --- | --- | --- | --- |
-| `caddy` | `caddy:2.9.1-alpine` | `80`, `443` | Reverse proxy (`home.<domain>`, `pihole.<domain>`, `jellyfin.<domain>`, `navidrome.<domain>`, `scrutiny.<domain>`, `cloud.<domain>`); admin bound to `127.0.0.1:2019` |
-| `pihole` | `pihole/pihole:2025.03.0` | `53`, `8080` | Pi-hole v6 DNS ad-blocker (`FTLCONF_misc_etc_dnsmasq_d=true`) |
-| `jellyfin` | `jellyfin/jellyfin:10.10.6` | `8096` | Jellyfin media server (mounts `./data/cloud` read-only at `/cloud`) |
-| `navidrome` | `deluan/navidrome:0.55.2` | `4533` | Navidrome music server (mounts `./data/cloud` read-only at `/cloud`) |
+| `caddy` | `caddy:2.9.1-alpine` | `80`, `443` | Reverse proxy (`home.<domain>`, `jellyfin.<domain>`, `navidrome.<domain>`, `scrutiny.<domain>`, `cloud.<domain>`); admin bound to `127.0.0.1:2019` |
+| `jellyfin` | `jellyfin/jellyfin:10.10.6` | `8096` | Jellyfin media server (defaults to OS Videos/Movies folder + mounts `./data/cloud` at `/cloud`) |
+| `navidrome` | `deluan/navidrome:0.55.2` | `4533` | Navidrome music server (defaults to OS Music folder + mounts `./data/cloud` at `/cloud`) |
 | `scrutiny` | `ghcr.io/analogj/scrutiny:v0.8.1-omnibus` | `8086` | S.M.A.R.T. disk health telemetry with auto-detected `/dev/*` passthrough |
 | `rclone` | `rclone/rclone:1.69.1` | `5572` | Rclone WebUI + sync/mount for Google Drive, Dropbox, Apple iCloud Drive, OneDrive, S3, etc. |
 
@@ -80,7 +79,7 @@ Running `./install.sh` on an interactive terminal opens a native Python `curses`
 ```bash
 ./install.sh --non-interactive \
   --dashboard glance \
-  --apps caddy,pihole,jellyfin,navidrome,rclone \
+  --apps caddy,jellyfin,navidrome,rclone \
   --skip-tailscale \
   --skip-lazydocker
 ```
@@ -103,10 +102,10 @@ Running `./install.sh` on an interactive terminal opens a native Python `curses`
 | `--no-tui` | Flag *(no value)* | Split `curses` TUI | Force plain numbered CLI menu instead of split-pane TUI |
 | `--skip-up` | Flag *(no value)* | Starts stack | Generate `.env` and `generated/` configs without starting containers |
 | `--dashboard` | `glance` \| `homarr` \| `homer` \| `none` | `glance` | Choose dashboard container (`none` disables dashboard) |
-| `--apps` | Comma-separated list *(or `""`)* | Interactive | Any of `caddy,pihole,jellyfin,navidrome,scrutiny,rclone` |
-| `--url-mode` | `direct` \| `custom-dns` | `direct` | `direct` uses reachable `IP:port`/Tailscale HTTPS (works out-of-the-box with browser & Symfonium); `custom-dns` uses `*.<domain>` |
+| `--apps` | Comma-separated list *(or `""`)* | Interactive | Any of `caddy,jellyfin,navidrome,scrutiny,rclone` |
+| `--url-mode` | `direct` \| `custom-dns` | `direct` | `direct` uses reachable `IP:port`/Tailscale HTTPS; `custom-dns` uses `*.<domain>` via Caddy + `/etc/hosts` |
 | `--host-ip` | IPv4 address | Auto-detected | LAN or Tailscale IP used in dashboard links & Jellyfin URL |
-| `--domain` | Domain string | `home.arpa` *(interactive)* / `localhost` *(CLI)* | Free local-only domain (any name, e.g. `home.arpa`, `mylab.lan`) resolved via Pi-hole wildcard DNS or `/etc/hosts` |
+| `--domain` | Domain string | `home.arpa` *(interactive)* / `localhost` *(CLI)* | Free local-only domain (any name, e.g. `home.arpa`, `mylab.lan`) resolved via `/etc/hosts` or router DNS |
 | `--subnet` | IPv4 CIDR | `172.28.0.0/24` | Docker bridge subnet for `homelab_net` |
 | `--tz` | IANA timezone string | Host timezone | Container timezone (e.g. `Asia/Kolkata`, `UTC`) |
 | `--puid` | Unsigned integer | Current `id -u` | User ID for Jellyfin & Navidrome |
@@ -118,19 +117,18 @@ Running `./install.sh` on an interactive terminal opens a native Python `curses`
 | `--tailscale-authkey` | Tailscale auth key string | Empty | Implies `--tailscale`; passes `--auth-key` to `tailscale up` |
 | `--tailscale-serve` | Flag *(no value)* | Prompt | Link Tailscale HTTPS (`tailscale serve`) to Caddy/dashboard + active ports |
 | `--skip-tailscale-serve` | Flag *(no value)* | Prompt | Skip `tailscale serve` linking |
-| `--write-hosts` | Flag *(no value)* | Prompt | Add local domain entries to `/etc/hosts` when Pi-hole is not enabled |
+| `--write-hosts` | Flag *(no value)* | Prompt | Add local domain entries to `/etc/hosts` |
 | `--skip-hosts` | Flag *(no value)* | Prompt | Do not modify `/etc/hosts` |
 | `--qr` / `--skip-qr` | Flag *(no value)* | Enabled *(interactive)* | Show / hide terminal QR login & access codes after install |
 | `--print-qr` | Flag *(no value)* | — | Immediately display QR login/access codes for your current `.env` and exit |
 | `--lazydocker` | Flag *(no value)* | Prompt | Install host-side LazyDocker TUI binary |
 | `--skip-lazydocker` | Flag *(no value)* | Prompt | Skip LazyDocker installation |
-| `--jellyfin-media-dir` | Directory path | `./data/media` | Host media folder mounted to Jellyfin `/media:ro` |
-| `--navidrome-music-dir` | Directory path | `./data/music` | Host music folder mounted to Navidrome `/music:ro` |
+| `--jellyfin-media-dir` | Directory path | OS `~/Videos` (`~/Movies` on macOS) | Host media folder mounted to Jellyfin `/media:ro` |
+| `--navidrome-music-dir` | Directory path | OS `~/Music` | Host music folder mounted to Navidrome `/music:ro` |
 | `--navidrome-playlists-dir` | Directory path | `./data/playlists` | Host playlists folder mounted to Navidrome `/playlists:ro` |
 | `--cloud-data-dir` | Directory path | `./data/cloud` | Shared folder for Rclone sync/mount (`/data` in Rclone, `/cloud:ro` in Jellyfin/Navidrome) |
 | `--rclone-user` | Username string | `admin` | Rclone WebUI HTTP Basic Auth username |
 | `--rclone-pass` | Password string | Auto-generated | Rclone WebUI password (saved in `.env`) |
-| `--pihole-password` | Password string | Auto-generated | Pi-hole web UI password (saved in `.env`) |
 | `--weather-location` | City/Region string | `New York, United States` | Glance Weather widget location |
 | `--weather-units` | `metric` \| `imperial` | `metric` | Glance Weather temperature unit |
 | `--hour-format` | `24h` \| `12h` | `24h` | Glance Weather & time format |
@@ -148,7 +146,7 @@ When running `./install.sh` without `--non-interactive`:
 - **Main Menu (`archinstall` style):** Type `1`–`10` to inspect or change any category, `i` (or `0`) to **Install & Start**, `d` to **Dry-run** (generate `.env` & configs only), or `q` to quit.
 - **Services Multi-Toggle (`2`):** Enter space-separated numbers (e.g. `1 2 6`), `a` for all, `n` for none, or `b` to go back.
 - **QR Code Logins (`7` & `10`):** Choose **QR code (`tailscale up --qr`)** for phone-scan Tailscale login, render QR codes for Rclone OAuth URLs, and display QR access/login codes for all active services (`./install.sh --print-qr` prints them anytime later).
-- **Hidden Passwords:** Password/API key prompts use silent input (`read -s`). Leave Pi-hole or Rclone passwords blank and press **Enter** to auto-generate strong random passwords saved to `.env`.
+- **Hidden Passwords:** Password/API key prompts use silent input (`read -s`). Leave Rclone password blank and press **Enter** to auto-generate a strong random password saved to `.env`.
 
 ### 3. `./stop.sh` and `./uninstall.sh` Options
 
@@ -157,7 +155,7 @@ When running `./install.sh` without `--non-interactive`:
 | `./stop.sh` | `[SERVICE]` or `--all` | Stop all stack containers (default) or a single service (e.g. `./stop.sh jellyfin`) |
 | `./stop.sh` | `--dry-run` | Print the `docker compose stop` command without running it |
 | `./uninstall.sh` | `[SERVICE]` or `--all` | Remove all stack containers, `homelab_net`, `.env`, and `generated/` (or one service: `./uninstall.sh rclone`) |
-| `./uninstall.sh` | `--remove-data` | Also delete internal app state in `./data/{pihole,scrutiny,jellyfin,navidrome,caddy,homarr,rclone}`. **External media, music, and cloud folders outside `./data` are never touched.** |
+| `./uninstall.sh` | `--remove-data` | Also delete internal app state in `./data/{scrutiny,jellyfin,navidrome,caddy,homarr,rclone}`. **External media, music, and cloud folders outside `./data` are never touched.** |
 | `./uninstall.sh` | `--yes` | Skip confirmation prompts |
 | `./uninstall.sh` | `--dry-run` | Print the `docker compose down` / `rm` command without executing |
 
@@ -181,9 +179,7 @@ When both `caddy` and Tailscale are enabled:
 2. `tailscale serve` automatically links `https://<node>.<tailnet>.ts.net` -> Caddy (`127.0.0.1:80`) so your dashboard opens directly over Tailscale HTTPS, and also exposes each enabled app on its private tailnet HTTPS port (`https://<node>.<tailnet>.ts.net:<port>`).
 
 ### Free Local-Only DNS (No Paid Domain Required)
-Pick any local name when prompted (e.g. `home.arpa`, `mylab.lan`, `server.internal` — `.home.arpa` is recommended because `.local` can conflict with mDNS/Avahi):
-- **With Pi-hole enabled (recommended):** `scripts/generate-configs.sh` automatically writes `address=/.<domain>/<HOST_IP>` into `./data/pihole/etc-dnsmasq.d/02-homelab-dns.conf`. Set your router DNS (LAN) or Tailscale Split DNS (`<domain>` -> `<HOST_IP>`) so `http://home.<domain>`, `http://jellyfin.<domain>`, `http://cloud.<domain>`, etc. resolve everywhere at zero cost.
-- **Without Pi-hole:** `install.sh` offers to write managed entries to `/etc/hosts` on this machine (automatically cleaned up by `./uninstall.sh --all`).
+Pick any local name in **URLs & Home DNS** (e.g. `home.arpa`, `mylab.lan`, `server.internal` — picking a domain automatically switches `URL Mode` to `custom-dns`, enables `caddy`, and writes `generated/hosts.snippet` into `/etc/hosts` so `http://home.<domain>`, `http://jellyfin.<domain>`, `http://navidrome.<domain>`, etc. work immediately at zero cost, and are cleaned up by `./uninstall.sh --all`).
 
 Pass `--skip-tailscale` (or answer `n` at the prompt) to skip Tailscale completely.
 
@@ -194,7 +190,7 @@ Pass `--skip-tailscale` (or answer `n` at the prompt) to skip Tailscale complete
 <details>
 <summary><strong>1. How do I make sure no extra or unwanted Docker containers start?</strong></summary>
 
-`install.sh` strictly validates `--dashboard` and `--apps` against an allowlist (`glance`, `homarr`, `homer`, `none` and `caddy`, `pihole`, `jellyfin`, `navidrome`, `scrutiny`, `rclone`), writes only those profiles to `COMPOSE_PROFILES` in `.env`, tears down any previously running stack containers via `docker compose --profile '*' down --remove-orphans`, and runs `docker compose up -d --remove-orphans`. Any containers you already run outside `my-home-server` are never modified or stopped.
+`install.sh` strictly validates `--dashboard` and `--apps` against an allowlist (`glance`, `homarr`, `homer`, `none` and `caddy`, `jellyfin`, `navidrome`, `scrutiny`, `rclone`), writes only those profiles to `COMPOSE_PROFILES` in `.env`, tears down any previously running stack containers via `docker compose --profile '*' down --remove-orphans`, and runs `docker compose up -d --remove-orphans`. Any containers you already run outside `my-home-server` are never modified or stopped.
 
 </details>
 
@@ -210,14 +206,14 @@ Yes:
 <details>
 <summary><strong>3. What happens if I re-run ./install.sh to add or remove an app?</strong></summary>
 
-Your existing `PIHOLE_PASSWORD`, `RCLONE_PASS`, and `HOMARR_ENCRYPTION_KEY` in `.env` are automatically preserved unless you explicitly override them with `--pihole-password` or `--rclone-pass`. Unselected homelab containers are stopped and removed, while your `./data` directories and external media/cloud paths remain intact.
+Your existing `RCLONE_PASS`, `JELLYFIN_API_KEY`, `NAVIDROME_PASS`, and `HOMARR_ENCRYPTION_KEY` in `.env` are automatically preserved unless you explicitly override them. Unselected homelab containers are stopped and removed, while your `./data` directories and OS/external media/cloud paths remain intact.
 
 </details>
 
 <details>
-<summary><strong>4. Why are child service ports bound to 127.0.0.1 when Caddy is enabled?</strong></summary>
+<summary><strong>4. Why are child service ports bound to 127.0.0.1 when URL Mode is custom-dns?</strong></summary>
 
-When `caddy` is in `--apps`, `install.sh` sets `SERVICE_BIND_IP=127.0.0.1` so Pi-hole, Jellyfin, Navidrome, Scrutiny, and Rclone are accessed cleanly through Caddy subdomains (`http://jellyfin.<domain>`, etc.) instead of bypassing the reverse proxy directly on the LAN. If `caddy` is not enabled, `SERVICE_BIND_IP=0.0.0.0` exposes selected services directly on your host/Tailscale IP.
+When `--url-mode custom-dns` is selected with `caddy`, `install.sh` sets `SERVICE_BIND_IP=127.0.0.1` so Jellyfin, Navidrome, Scrutiny, and Rclone are accessed cleanly through Caddy subdomains (`http://jellyfin.<domain>`, etc.). In default `direct` mode, `SERVICE_BIND_IP=0.0.0.0` exposes selected services directly on your host/Tailscale IP.
 
 </details>
 

@@ -10,7 +10,6 @@ services:
       TZ: "${TZ:-UTC}"
       GLANCE_WEATHER_LOCATION: "${GLANCE_WEATHER_LOCATION:-New York, United States}"
       JELLYFIN_API_KEY: "${JELLYFIN_API_KEY:-}"
-      PIHOLE_PASSWORD: "${PIHOLE_PASSWORD:-}"
     volumes:
       - ./generated/glance:/app/config:ro
     networks:
@@ -64,31 +63,6 @@ services:
       - ./generated/Caddyfile:/etc/caddy/Caddyfile:ro
       - "${CADDY_DATA_DIR:-./data/caddy/data}:/data"
       - ./data/caddy/config:/config
-    networks:
-      - homelab_net
-
-  pihole:
-    image: pihole/pihole:2025.03.0
-    container_name: pihole
-    profiles: ["pihole"]
-    restart: unless-stopped
-    ports:
-      - "${PIHOLE_DNS_BIND_IP:-0.0.0.0}:${PIHOLE_DNS_PORT:-53}:53/tcp"
-      - "${PIHOLE_DNS_BIND_IP:-0.0.0.0}:${PIHOLE_DNS_PORT:-53}:53/udp"
-      - "${SERVICE_BIND_IP:-0.0.0.0}:${PIHOLE_PORT:-8080}:80/tcp"
-    environment:
-      TZ: "${TZ:-UTC}"
-      FTLCONF_webserver_api_password: "${PIHOLE_PASSWORD:-}"
-      FTLCONF_dns_listeningMode: "${PIHOLE_LISTENING_MODE:-all}"
-      FTLCONF_misc_etc_dnsmasq_d: "true"
-    volumes:
-      - "${PIHOLE_ETC_DIR:-./data/pihole/etc-pihole}:/etc/pihole"
-      - "${PIHOLE_DNSMASQ_DIR:-./data/pihole/etc-dnsmasq.d}:/etc/dnsmasq.d"
-    healthcheck:
-      test: ["CMD", "dig", "+short", "@127.0.0.1", "pi.hole"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
     networks:
       - homelab_net
 

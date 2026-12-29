@@ -27,6 +27,40 @@ detect_timezone() {
   printf '%s' "${tz:-UTC}"
 }
 
+detect_default_videos_dir() {
+  local d=""
+  if command -v xdg-user-dir >/dev/null 2>&1; then
+    d="$(xdg-user-dir VIDEOS 2>/dev/null || true)"
+  fi
+  if [[ -z "$d" && -f "${XDG_CONFIG_HOME:-${HOME}/.config}/user-dirs.dirs" ]]; then
+    d="$(awk -F= '/^XDG_VIDEOS_DIR=/{gsub(/["\r]/,"",$2); print $2; exit}' "${XDG_CONFIG_HOME:-${HOME}/.config}/user-dirs.dirs" 2>/dev/null || true)"
+    d="${d/\$HOME/$HOME}"
+  fi
+  if [[ -z "$d" || "$d" == "$HOME" ]]; then
+    if [[ "$(uname -s 2>/dev/null || echo Linux)" == "Darwin" ]]; then
+      d="${HOME}/Movies"
+    else
+      d="${HOME}/Videos"
+    fi
+  fi
+  printf '%s' "$d"
+}
+
+detect_default_music_dir() {
+  local d=""
+  if command -v xdg-user-dir >/dev/null 2>&1; then
+    d="$(xdg-user-dir MUSIC 2>/dev/null || true)"
+  fi
+  if [[ -z "$d" && -f "${XDG_CONFIG_HOME:-${HOME}/.config}/user-dirs.dirs" ]]; then
+    d="$(awk -F= '/^XDG_MUSIC_DIR=/{gsub(/["\r]/,"",$2); print $2; exit}' "${XDG_CONFIG_HOME:-${HOME}/.config}/user-dirs.dirs" 2>/dev/null || true)"
+    d="${d/\$HOME/$HOME}"
+  fi
+  if [[ -z "$d" || "$d" == "$HOME" ]]; then
+    d="${HOME}/Music"
+  fi
+  printf '%s' "$d"
+}
+
 detect_host_ip() {
   local ip=""
   if command -v hostname >/dev/null 2>&1; then
@@ -64,7 +98,7 @@ ensure_dir() {
   dir="$(normalize_path "$dir")"
   if [[ ! -d "$dir" ]]; then
     if ! mkdir -p "$dir" 2>/dev/null; then
-      if command -v sudo >/dev/null 2>&1 && { [[ -t 0 ]] || sudo -n true 2>/dev/null; }; then
+      if [[ "${SKIP_UP:-0}" -eq 0 ]] && command -v sudo >/dev/null 2>&1 && { [[ -t 0 ]] || sudo -n true 2>/dev/null; }; then
         sudo mkdir -p "$dir"
         sudo chown "$(id -u):$(id -g)" "$dir"
       else
@@ -72,7 +106,7 @@ ensure_dir() {
       fi
     fi
   fi
-  if [[ -d "$dir" && ! -w "$dir" ]] && command -v sudo >/dev/null 2>&1 && { [[ -t 0 ]] || sudo -n true 2>/dev/null; }; then
+  if [[ "${SKIP_UP:-0}" -eq 0 && -d "$dir" && ! -w "$dir" ]] && command -v sudo >/dev/null 2>&1 && { [[ -t 0 ]] || sudo -n true 2>/dev/null; }; then
     sudo chown "$(id -u):$(id -g)" "$dir"
   fi
   printf '%s' "$dir"
@@ -103,10 +137,6 @@ port_in_use_tcp_udp() {
 
 # Used by caller scripts (install.sh)
 # shellcheck disable=SC2034
-PIHOLE_RESOLVED_BIND_IP="0.0.0.0"
-# shellcheck disable=SC2034
-PIHOLE_RESOLVED_PORT="53"
-# shellcheck disable=SC2034
 RESOLVED_FREE_PORT=""
 
 resolve_free_port() {
@@ -119,68 +149,7 @@ resolve_free_port() {
   if ! port_in_use_tcp_udp "$bind_ip" "$req_port"; then
     return 0
   fi
-  local offset cand
-  for offset in $(seq 1 20); do
-    cand=$((req_port + offset))
-    if ! port_in_use_tcp_udp "$bind_ip" "$cand"; then
-      # shellcheck disable=SC2034
-      RESOLVED_FREE_PORT="$cand"
-      echo "Note: Port ${req_port} is already in use on host; using ${label} port ${cand}." >&2
-      return 0
-    fi
-  done
-}
-
-resolve_pihole_dns_binding() {
-  local host_ip="$1"
-  local req_port="${2:-53}"
-  # shellcheck disable=SC2034
-  PIHOLE_RESOLVED_BIND_IP="0.0.0.0"
-  # shellcheck disable=SC2034
-  PIHOLE_RESOLVED_PORT="$req_port"
-
-  [[ "$req_port" != "53" ]] && return 0
-
-  if command -v ss >/dev/null 2>&1; then
-    local listeners=""
-    listeners="$(ss -H -tuln 'sport = :53' 2>/dev/null | awk '{addr=$5; sub(/%[^:]*/, "", addr); print addr}' || true)"
-    [[ -z "$listeners" ]] && return 0
-
-    local has_wildcard=0
-    if printf '%s\n' "$listeners" | grep -Eq '^(0\.0\.0\.0|\*|\[::\]|::):53$'; then
-      has_wildcard=1
-    fi
-
-    # Often systemd-resolved holds only 127.0.0.53:53; binding specifically to HOST_IP avoids conflict
-    if [[ "$has_wildcard" -eq 0 && -n "$host_ip" && "$host_ip" != "127.0.0.1" && "$host_ip" != "127.0.0.53" && "$host_ip" != "0.0.0.0" ]] && ! printf '%s\n' "$listeners" | grep -Fq "${host_ip}:53"; then
-      # shellcheck disable=SC2034
-      PIHOLE_RESOLVED_BIND_IP="$host_ip"
-      # shellcheck disable=SC2034
-      PIHOLE_RESOLVED_PORT="53"
-      echo "Note: Host 127.0.0.53:53 is in use (e.g. systemd-resolved); binding Pi-hole DNS to ${host_ip}:53." >&2
-      return 0
-    fi
-
-    # Port 53 unavailable; pick first free non-mDNS fallback port (skip 5353 used by Avahi/mDNS)
-    local cand="" fallback_port="5354"
-    for cand in 5354 5355 5380 5453 1053 15353; do
-      if ! port_in_use_tcp_udp "0.0.0.0" "$cand"; then
-        fallback_port="$cand"
-        # shellcheck disable=SC2034
-        PIHOLE_RESOLVED_BIND_IP="0.0.0.0"
-        # shellcheck disable=SC2034
-        PIHOLE_RESOLVED_PORT="$fallback_port"
-        echo "Note: Port 53 on ${host_ip} is already in use; using Pi-hole DNS port ${fallback_port}." >&2
-        return 0
-      fi
-    done
-
-    # shellcheck disable=SC2034
-    PIHOLE_RESOLVED_BIND_IP="0.0.0.0"
-    # shellcheck disable=SC2034
-    PIHOLE_RESOLVED_PORT="$fallback_port"
-    echo "Note: Port 53 on ${host_ip} is already in use; using Pi-hole DNS port ${fallback_port}." >&2
-  fi
+  return 0
 }
 
 prompt_with_default() {
@@ -498,7 +467,6 @@ print_service_qr_codes() {
     echo "=== Phone / App Connection URLs (Symfonium, Jellyfin, Browser) ==="
     if [[ ",${profiles}," == *",jellyfin,"* ]]; then echo "  Jellyfin : $(svc_qr_url "jellyfin" "${JELLYFIN_PORT:-8096}")"; fi
     if [[ ",${profiles}," == *",navidrome,"* ]]; then echo "  Symfonium / Navidrome : $(svc_qr_url "navidrome" "${NAVIDROME_PORT:-4533}")"; fi
-    if [[ ",${profiles}," == *",pihole,"* ]]; then echo "  Pi-hole Admin : $(svc_qr_url "pihole" "${PIHOLE_PORT:-8080}" "/admin")"; fi
     if [[ ",${profiles}," == *",rclone,"* ]]; then echo "  Rclone Cloud WebUI : $(svc_qr_url "cloud" "${RCLONE_PORT:-5572}") (user: ${RCLONE_USER:-admin})"; fi
     if [[ ",${profiles}," == *",scrutiny,"* ]]; then echo "  Scrutiny SMART : $(svc_qr_url "scrutiny" "${SCRUTINY_PORT:-8086}")"; fi
   )
@@ -528,10 +496,10 @@ print_important_summary() {
     echo "  Profiles     : ${COMPOSE_PROFILES:-none}"
     echo "  URL Mode     : ${URL_MODE:-direct} (Bind: ${SERVICE_BIND_IP:-0.0.0.0}) | Domain: ${HOMELAB_DOMAIN:-home.arpa}"
     echo "  Host IP      : ${HOST_IP:-127.0.0.1} | Tailscale: ${TAILSCALE_DNS:-disabled}"
+    echo "  Media Paths  : Videos=${JELLYFIN_MEDIA_DIR:-unset} | Music=${NAVIDROME_MUSIC_DIR:-unset}"
     echo "  Weather      : ${GLANCE_WEATHER_LABEL:-${GLANCE_WEATHER_LOCATION:-unset}} (${GLANCE_WEATHER_UNITS:-metric}, ${GLANCE_HOUR_FORMAT:-24h}, ${GLANCE_FIRST_DAY:-monday})"
-    if [[ ",${COMPOSE_PROFILES:-}," == *",pihole,"* ]]; then
-      echo "  Pi-hole DNS  : ${PIHOLE_DNS_BIND_IP:-0.0.0.0}:${PIHOLE_DNS_PORT:-53}"
-      echo "  ${bold}${yellow}Pi-hole Web  :${reset} ${green}pass=${PIHOLE_PASSWORD:-unset}${reset}"
+    if [[ "${URL_MODE:-direct}" == "custom-dns" && "${HOMELAB_DOMAIN:-localhost}" != "localhost" ]]; then
+      echo "  Local DNS    : http://home.${HOMELAB_DOMAIN}  |  http://jellyfin.${HOMELAB_DOMAIN}  |  http://navidrome.${HOMELAB_DOMAIN}"
     fi
     if [[ ",${COMPOSE_PROFILES:-}," == *",jellyfin,"* ]]; then
       echo "  ${bold}${yellow}Jellyfin     :${reset} ${green}user=${JELLYFIN_USER:-admin}  pass=${JELLYFIN_PASS:-[existing]}  api_key=${JELLYFIN_API_KEY:-[unset]}${reset}"

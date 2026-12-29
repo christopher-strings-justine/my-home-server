@@ -4,6 +4,8 @@ set -euo pipefail
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
+export HOME="${WORK_DIR}/fake_home"
+mkdir -p "$HOME"
 
 cp -a "${REPO_ROOT}/compose.yml" "${REPO_ROOT}/install.sh" "${REPO_ROOT}/stop.sh" "${REPO_ROOT}/uninstall.sh" "${REPO_ROOT}/.env.example" "$WORK_DIR/"
 cp -a "${REPO_ROOT}/lib" "${REPO_ROOT}/scripts" "$WORK_DIR/"
@@ -26,33 +28,34 @@ assert_not_contains() {
   fi
 }
 
-echo "1) Testing default direct URL_MODE (fixes Server Not Found + Community RSS replaces Reddit 403)..."
+echo "1) Testing OS default Videos/Music paths + direct URL_MODE + Community RSS..."
 (
   cd "$WORK_DIR"
-  ./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker \
-    --dashboard glance --apps caddy,pihole,jellyfin,navidrome,rclone \
+  HOME="${WORK_DIR}/fake_home" ./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker \
+    --dashboard glance --apps caddy,jellyfin,navidrome,rclone \
     --host-ip 10.0.0.10 --domain myhome.arpa
 )
-assert_contains "${WORK_DIR}/.env" 'COMPOSE_PROFILES="glance,caddy,pihole,jellyfin,navidrome,rclone"'
+assert_contains "${WORK_DIR}/.env" 'COMPOSE_PROFILES="glance,caddy,jellyfin,navidrome,rclone"'
 assert_contains "${WORK_DIR}/.env" 'URL_MODE="direct"'
 assert_contains "${WORK_DIR}/.env" 'SERVICE_BIND_IP="0.0.0.0"'
+assert_contains "${WORK_DIR}/.env" "JELLYFIN_MEDIA_DIR=\"${WORK_DIR}/fake_home/Videos\""
+assert_contains "${WORK_DIR}/.env" "NAVIDROME_MUSIC_DIR=\"${WORK_DIR}/fake_home/Music\""
 assert_contains "${WORK_DIR}/.env" 'JELLYFIN_PUBLISHED_URL="http://10.0.0.10:8096"'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'url: http://10.0.0.10:8096'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'url: http://10.0.0.10:4533'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Community & Self-Hosted'
 assert_not_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: reddit'
+assert_not_contains "${WORK_DIR}/generated/glance/glance.yml" 'service: pihole-v6'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Hot News'
-assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: dns-stats'
-assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'service: pihole-v6'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: clock'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: calendar'
 [[ ! -d "${WORK_DIR}/generated/homer" ]] || { echo "ASSERTION FAILED: unused generated/homer created for glance" >&2; exit 1; }
 
-echo "2) Testing custom-dns URL_MODE + Pi-hole wildcard DNS..."
+echo "2) Testing custom-dns URL_MODE + /etc/hosts snippet..."
 (
   cd "$WORK_DIR"
-  ./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker \
-    --dashboard glance --apps caddy,pihole,jellyfin,rclone --url-mode custom-dns \
+  HOME="${WORK_DIR}/fake_home" ./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker \
+    --dashboard glance --apps caddy,jellyfin,rclone --url-mode custom-dns \
     --host-ip 10.0.0.10 --domain myhome.arpa
 )
 assert_contains "${WORK_DIR}/.env" 'URL_MODE="custom-dns"'
@@ -61,9 +64,8 @@ assert_contains "${WORK_DIR}/.env" 'JELLYFIN_PUBLISHED_URL="http://jellyfin.myho
 assert_contains "${WORK_DIR}/generated/Caddyfile" 'admin 127.0.0.1:2019'
 assert_contains "${WORK_DIR}/generated/Caddyfile" 'reverse_proxy glance:8080'
 assert_contains "${WORK_DIR}/generated/Caddyfile" 'reverse_proxy rclone:5572'
-assert_contains "${WORK_DIR}/generated/Caddyfile" 'handle /admin*'
-assert_contains "${WORK_DIR}/data/pihole/etc-dnsmasq.d/02-homelab-dns.conf" 'address=/.myhome.arpa/10.0.0.10'
-assert_contains "${WORK_DIR}/generated/hosts.snippet" '10.0.0.10 home.myhome.arpa pihole.myhome.arpa jellyfin.myhome.arpa cloud.myhome.arpa'
+assert_not_contains "${WORK_DIR}/generated/Caddyfile" 'pihole'
+assert_contains "${WORK_DIR}/generated/hosts.snippet" '10.0.0.10 home.myhome.arpa jellyfin.myhome.arpa cloud.myhome.arpa'
 
 saved_rclone_pass="$(grep '^RCLONE_PASS=' "${WORK_DIR}/.env" || true)"
 [[ -n "$saved_rclone_pass" ]] || { echo "ASSERTION FAILED: RCLONE_PASS missing" >&2; exit 1; }
@@ -99,7 +101,7 @@ echo "4) Testing --print-qr outputs only Hub QR + Symfonium URL, --no-tui dry-ru
   cat <<'EOF' > "${WORK_DIR}/tui_state.json"
 {
   "DASHBOARD": "glance",
-  "APPS_LIST": "caddy,pihole,navidrome",
+  "APPS_LIST": "caddy,navidrome",
   "URL_MODE": "direct",
   "HOMELAB_DOMAIN": "home.arpa",
   "WRITE_HOSTS_MODE": "prompt",
@@ -111,8 +113,6 @@ echo "4) Testing --print-qr outputs only Hub QR + Symfonium URL, --no-tui dry-ru
   "GLANCE_PORT": "3000",
   "CADDY_HTTP_PORT": "80",
   "CADDY_HTTPS_PORT": "443",
-  "PIHOLE_PORT": "8080",
-  "PIHOLE_DNS_PORT": "53",
   "JELLYFIN_PORT": "8096",
   "NAVIDROME_PORT": "4533",
   "RCLONE_PORT": "5572",
@@ -140,14 +140,13 @@ echo "4) Testing --print-qr outputs only Hub QR + Symfonium URL, --no-tui dry-ru
   "TAILSCALE_AUTHKEY": "",
   "TAILSCALE_SERVE_MODE": "prompt",
   "LAZYDOCKER_MODE": "skip",
-  "PIHOLE_PASSWORD": "",
   "RCLONE_USER": "admin",
   "RCLONE_PASS": "",
   "QR_LOGIN_ENABLED": "1"
 }
 EOF
   python3 "${WORK_DIR}/lib/tui.py" --state-file "${WORK_DIR}/tui_state.json" --self-test
-  printf '8\nd\n' | ./install.sh --no-tui >/dev/null
+  HOME="${WORK_DIR}/fake_home" bash -c 'printf "8\nd\n" | ./install.sh --no-tui >/dev/null'
   ./install.sh --print-qr > "${WORK_DIR}/qr.txt"
   assert_contains "${WORK_DIR}/qr.txt" 'Glance Dashboard'
   assert_contains "${WORK_DIR}/qr.txt" 'Symfonium / Navidrome'
@@ -155,7 +154,7 @@ EOF
   assert_not_contains "${WORK_DIR}/qr.txt" '--- Jellyfin Login'
   bash -c 'source "$1/lib/common.sh" && print_important_summary "$1/.env"' _ "${WORK_DIR}" > "${WORK_DIR}/summary.txt"
   assert_contains "${WORK_DIR}/summary.txt" 'Important Credentials & Config Glimpse'
-  assert_contains "${WORK_DIR}/summary.txt" 'Pi-hole Web'
+  assert_contains "${WORK_DIR}/summary.txt" 'Media Paths'
   assert_contains "${WORK_DIR}/summary.txt" 'Navidrome'
 )
 
@@ -201,9 +200,13 @@ assert_contains "${WORK_DIR}/.env" 'COMPOSE_PROFILES="navidrome"'
 assert_contains "${WORK_DIR}/.env" 'USE_CADDY="0"'
 assert_contains "${WORK_DIR}/.env" 'SERVICE_BIND_IP="0.0.0.0"'
 
-echo "9) Testing unknown service rejection..."
+echo "9) Testing unknown/removed service rejection (including pihole)..."
 if (cd "$WORK_DIR" && ./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker --apps invalid_svc >/dev/null 2>&1); then
   echo "ASSERTION FAILED: unknown service should fail" >&2
+  exit 1
+fi
+if (cd "$WORK_DIR" && ./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker --apps pihole >/dev/null 2>&1); then
+  echo "ASSERTION FAILED: removed pihole service should be rejected" >&2
   exit 1
 fi
 

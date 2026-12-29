@@ -126,9 +126,8 @@ OFFLINE_LOCATIONS: list[tuple[str, str, str, str]] = [
 
 ALL_SERVICES = [
     ("caddy", "Caddy Reverse Proxy (local subdomains + Tailscale HTTPS)"),
-    ("pihole", "Pi-hole v6 DNS Ad-Blocker (free wildcard DNS)"),
-    ("jellyfin", "Jellyfin Media Server"),
-    ("navidrome", "Navidrome Music Server (Symfonium compatible)"),
+    ("jellyfin", "Jellyfin Media Server (defaults to OS Videos folder)"),
+    ("navidrome", "Navidrome Music Server (defaults to OS Music folder, Symfonium)"),
     ("scrutiny", "Scrutiny S.M.A.R.T. Disk Health"),
     ("rclone", "Rclone Cloud Disks (Drive, Dropbox, iCloud, S3)"),
 ]
@@ -217,7 +216,6 @@ def recompute_dependents(state: dict[str, Any]) -> None:
 
     state["_JELLYFIN_URL"] = eff_url("jellyfin", state.get("JELLYFIN_PORT", "8096"))
     state["_NAVIDROME_URL"] = eff_url("navidrome", state.get("NAVIDROME_PORT", "4533"))
-    state["_PIHOLE_URL"] = eff_url("pihole", state.get("PIHOLE_PORT", "8080"), "/admin")
     state["_RCLONE_URL"] = eff_url("cloud", state.get("RCLONE_PORT", "5572"))
     state["_SCRUTINY_URL"] = eff_url("scrutiny", state.get("SCRUTINY_PORT", "8086"))
 
@@ -499,8 +497,6 @@ def qr_tui_modal(stdscr: Any, state: dict[str, Any]) -> None:
         lines.append(f"  Symfonium / Navidrome : {state.get('_NAVIDROME_URL', '')}")
     if "jellyfin" in svcs:
         lines.append(f"  Jellyfin Mobile/TV    : {state.get('_JELLYFIN_URL', '')}")
-    if "pihole" in svcs:
-        lines.append(f"  Pi-hole Admin         : {state.get('_PIHOLE_URL', '')}")
     if "rclone" in svcs:
         lines.append(f"  Rclone WebUI          : {state.get('_RCLONE_URL', '')}")
     show_popup_box(stdscr, "Phone & Hub QR Connect", lines)
@@ -997,16 +993,23 @@ def build_right_items(sec_id: str, state: dict[str, Any]) -> list[tuple[str, str
         dom = state["HOMELAB_DOMAIN"]
         um = state.get("URL_MODE", "direct")
         hm = state["WRITE_HOSTS_MODE"]
-        hm_label = "yes (/etc/hosts)" if hm == "enable" else ("no" if hm == "skip" else "prompt if needed")
+        hm_label = "yes (/etc/hosts)" if hm == "enable" else ("no" if hm == "skip" else "auto when custom-dns")
+        dns_hint = (
+            f"Active Local DNS   : http://home.{dom}, http://jellyfin.{dom}, http://navidrome.{dom}"
+            if (um == "custom-dns" and dom != "localhost")
+            else f"Note: URL Mode is 'direct' ({state['HOST_IP']}:port). Select a Domain below to activate *.<domain>."
+        )
         return [
-            ("um_direct", f"{'(*)' if um == 'direct' else '( )'} URL Mode: direct     (IP:port / Tailscale HTTPS - home LAN & Tailscale VPN only)"),
-            ("um_dns", f"{'(*)' if um == 'custom-dns' else '( )'} URL Mode: custom-dns (*.{dom} private Home/Tailscale DNS via Pi-hole/hosts)"),
-            ("dns:home.arpa", f"{'(*)' if dom == 'home.arpa' else '( )'} Domain: home.arpa     (private local DNS - never exposed publicly)"),
+            ("um_direct", f"{'(*)' if um == 'direct' else '( )'} URL Mode: direct     (IP:port / Tailscale HTTPS - home LAN & Tailscale VPN)"),
+            ("um_dns", f"{'(*)' if um == 'custom-dns' else '( )'} URL Mode: custom-dns (*.{dom} via Caddy reverse proxy + /etc/hosts)"),
+            ("dns:home.arpa", f"{'(*)' if dom == 'home.arpa' else '( )'} Domain: home.arpa     (auto-activates custom-dns + /etc/hosts)"),
             ("dns:mylab.lan", f"{'(*)' if dom == 'mylab.lan' else '( )'} Domain: mylab.lan"),
             ("dns:homelab.local", f"{'(*)' if dom == 'homelab.local' else '( )'} Domain: homelab.local"),
             ("dns_custom", f"Custom any-name domain  (current: {dom})"),
-            ("dns:localhost", f"{'(*)' if dom == 'localhost' else '( )'} Domain: localhost"),
-            ("dns_hosts", f"/etc/hosts fallback (when Pi-hole off): {hm_label}"),
+            ("dns:localhost", f"{'(*)' if dom == 'localhost' else '( )'} Domain: localhost     (resets URL Mode to direct)"),
+            ("dns_hosts", f"Write /etc/hosts entries : {hm_label}"),
+            ("info", dns_hint),
+            ("info", f"Live Dashboard Link: {state.get('_DASH_URL', '')}"),
             ("info", f"Live Jellyfin Link : {state.get('_JELLYFIN_URL', '')}"),
             ("info", f"Live Navidrome Link: {state.get('_NAVIDROME_URL', '')}"),
         ]
@@ -1017,8 +1020,6 @@ def build_right_items(sec_id: str, state: dict[str, Any]) -> list[tuple[str, str
             ("net_glance_port", f"Glance Port       : {state['GLANCE_PORT']}  -> {state.get('_DASH_URL', '')}"),
             ("net_caddy_http", f"Caddy HTTP Port   : {state['CADDY_HTTP_PORT']}"),
             ("net_caddy_https", f"Caddy HTTPS Port  : {state['CADDY_HTTPS_PORT']}"),
-            ("net_pihole_port", f"Pi-hole Web Port  : {state['PIHOLE_PORT']}  -> {state.get('_PIHOLE_URL', '')}"),
-            ("net_pihole_dns", f"Pi-hole DNS Port  : {state['PIHOLE_DNS_PORT']}"),
             ("net_jellyfin", f"Jellyfin Port     : {state['JELLYFIN_PORT']}  -> {state.get('_JELLYFIN_URL', '')}"),
             ("net_navidrome", f"Navidrome Port    : {state['NAVIDROME_PORT']}  -> {state.get('_NAVIDROME_URL', '')}"),
             ("net_rclone", f"Rclone WebUI Port : {state['RCLONE_PORT']}  -> {state.get('_RCLONE_URL', '')}"),
@@ -1076,7 +1077,6 @@ def build_right_items(sec_id: str, state: dict[str, Any]) -> list[tuple[str, str
         ]
     if sec_id == "credentials":
         return [
-            ("cred_pihole", f"Pi-hole Web Password : {'custom set' if state['PIHOLE_PASSWORD'] else 'auto-generated'}"),
             ("cred_rc_user", f"Rclone WebUI User    : {state['RCLONE_USER']}"),
             ("cred_rc_pass", f"Rclone WebUI Pass    : {'custom set' if state['RCLONE_PASS'] else 'auto-generated'}"),
             ("cred_jf_key", f"Jellyfin API Key     : {'set' if state['JELLYFIN_API_KEY'] else 'unset'}"),
@@ -1131,14 +1131,11 @@ def build_summary_rows(state: dict[str, Any], include_qr: bool = True) -> list[t
         nu = state.get("NAVIDROME_USER") or "[auto on install]"
         np = state.get("NAVIDROME_PASS") or "[auto on install]"
         rows.append(("cred", f"  Navidrome/Symph. : User = {nu}  |  Pass = {np}"))
-    if "pihole" in svcs:
-        pp = state.get("PIHOLE_PASSWORD") or "[auto on install]"
-        rows.append(("cred", f"  Pi-hole Web      : Pass = {pp}"))
     if "rclone" in svcs:
         ru = state.get("RCLONE_USER") or "admin"
         rp = state.get("RCLONE_PASS") or "[auto on install]"
         rows.append(("cred", f"  Rclone WebUI     : User = {ru}  |  Pass = {rp}"))
-    if not any(x in svcs for x in ("jellyfin", "navidrome", "pihole", "rclone")):
+    if not any(x in svcs for x in ("jellyfin", "navidrome", "rclone")):
         rows.append(("norm", "  (No password-protected services selected)"))
 
     rows.append(("norm", ""))
@@ -1146,13 +1143,15 @@ def build_summary_rows(state: dict[str, Any], include_qr: bool = True) -> list[t
     rows.append(("norm", f"  Dashboard        : {state.get('DASHBOARD', 'glance')} -> {state.get('_DASH_URL', '')}"))
     rows.append(("norm", f"  Active Services  : {state.get('APPS_LIST') or 'none'}"))
     rows.append(("norm", f"  URL Mode & Bind  : {state.get('URL_MODE', 'direct')} (SERVICE_BIND_IP={state.get('SERVICE_BIND_IP', '0.0.0.0')})"))
-    rows.append(("norm", f"  Host IP / Domain : {state.get('HOST_IP', '127.0.0.1')} | Domain={state.get('HOMELAB_DOMAIN', 'home.arpa')}"))
+    dom = state.get("HOMELAB_DOMAIN", "home.arpa")
+    dom_note = "" if state.get("URL_MODE") == "custom-dns" else " (switch URL Mode -> custom-dns to use *." + dom + ")"
+    rows.append(("norm", f"  Host IP / Domain : {state.get('HOST_IP', '127.0.0.1')} | Domain={dom}{dom_note}"))
+    if state.get("URL_MODE") == "custom-dns" and dom != "localhost":
+        rows.append(("url", f"  Local DNS URLs   : http://home.{dom} | http://jellyfin.{dom} | http://navidrome.{dom}"))
     if state.get("TAILSCALE_DNS") or state.get("TAILSCALE_MODE") == "enable":
         rows.append(("norm", f"  Tailscale VPN    : {state.get('TAILSCALE_MODE')} | DNS={state.get('TAILSCALE_DNS') or 'pending'} | Serve={state.get('TAILSCALE_SERVE_ENABLED', '0')}"))
-    if "pihole" in svcs:
-        rows.append(("norm", f"  Pi-hole DNS Bind : {state.get('PIHOLE_DNS_BIND_IP', '0.0.0.0')}:{state.get('PIHOLE_DNS_PORT', '53')}"))
     rows.append(("norm", f"  Glance Location  : {state.get('GLANCE_WEATHER_LABEL') or state.get('GLANCE_WEATHER_LOCATION')} ({state.get('GLANCE_WEATHER_UNITS')}, {state.get('GLANCE_HOUR_FORMAT')}, {state.get('GLANCE_FIRST_DAY')})"))
-    rows.append(("norm", f"  Media / Cloud    : Media={state.get('JELLYFIN_MEDIA_DIR')} | Music={state.get('NAVIDROME_MUSIC_DIR')} | Cloud={state.get('CLOUD_DATA_DIR')}"))
+    rows.append(("norm", f"  Media / Cloud    : Videos={state.get('JELLYFIN_MEDIA_DIR')} | Music={state.get('NAVIDROME_MUSIC_DIR')} | Cloud={state.get('CLOUD_DATA_DIR')}"))
 
     rows.append(("norm", ""))
     rows.append(("header", "=== REACHABLE ENDPOINTS & PHONE HUB QR ==="))
@@ -1162,8 +1161,6 @@ def build_summary_rows(state: dict[str, Any], include_qr: bool = True) -> list[t
         rows.append(("url", f"  Jellyfin Media        : {state.get('_JELLYFIN_URL')}"))
     if "navidrome" in svcs:
         rows.append(("url", f"  Symfonium / Navidrome : {state.get('_NAVIDROME_URL')}"))
-    if "pihole" in svcs:
-        rows.append(("url", f"  Pi-hole Admin         : {state.get('_PIHOLE_URL')}"))
     if "rclone" in svcs:
         rows.append(("url", f"  Rclone Cloud WebUI    : {state.get('_RCLONE_URL')}"))
     if "scrutiny" in svcs:
@@ -1434,15 +1431,36 @@ def run_tui(stdscr: Any, state: dict[str, Any], state_file: str, install_script:
                 elif act == "um_direct":
                     state["URL_MODE"] = "direct"
                 elif act == "um_dns":
+                    if state.get("HOMELAB_DOMAIN", "localhost") == "localhost":
+                        state["HOMELAB_DOMAIN"] = "home.arpa"
                     state["URL_MODE"] = "custom-dns"
+                    if "caddy" not in parse_csv(state["APPS_LIST"]):
+                        state["APPS_LIST"] = toggle_csv(state["APPS_LIST"], "caddy")
+                    if state.get("WRITE_HOSTS_MODE") == "prompt":
+                        state["WRITE_HOSTS_MODE"] = "enable"
                 elif act.startswith("dns:"):
-                    state["HOMELAB_DOMAIN"] = act.split(":", 1)[1]
+                    dom = act.split(":", 1)[1]
+                    state["HOMELAB_DOMAIN"] = dom
                     state["DOMAIN_EXPLICIT"] = "1"
+                    if dom == "localhost":
+                        state["URL_MODE"] = "direct"
+                    else:
+                        state["URL_MODE"] = "custom-dns"
+                        if "caddy" not in parse_csv(state["APPS_LIST"]):
+                            state["APPS_LIST"] = toggle_csv(state["APPS_LIST"], "caddy")
+                        if state.get("WRITE_HOSTS_MODE") == "prompt":
+                            state["WRITE_HOSTS_MODE"] = "enable"
                 elif act == "dns_custom":
                     val = modal_input(stdscr, "Custom Free Local Domain (any name)", state["HOMELAB_DOMAIN"])
                     if val is not None and val.strip():
                         state["HOMELAB_DOMAIN"] = val.strip()
                         state["DOMAIN_EXPLICIT"] = "1"
+                        if val.strip() != "localhost":
+                            state["URL_MODE"] = "custom-dns"
+                            if "caddy" not in parse_csv(state["APPS_LIST"]):
+                                state["APPS_LIST"] = toggle_csv(state["APPS_LIST"], "caddy")
+                            if state.get("WRITE_HOSTS_MODE") == "prompt":
+                                state["WRITE_HOSTS_MODE"] = "enable"
                 elif act == "dns_hosts":
                     state["WRITE_HOSTS_MODE"] = "skip" if state["WRITE_HOSTS_MODE"] == "enable" else "enable"
                 elif act == "net_host_ip":
@@ -1466,14 +1484,6 @@ def run_tui(stdscr: Any, state: dict[str, Any], state_file: str, install_script:
                     val = modal_input(stdscr, "Caddy HTTPS Port", state["CADDY_HTTPS_PORT"])
                     if val is not None and val.strip():
                         state["CADDY_HTTPS_PORT"] = val.strip()
-                elif act == "net_pihole_port":
-                    val = modal_input(stdscr, "Pi-hole Web Port", state["PIHOLE_PORT"])
-                    if val is not None and val.strip():
-                        state["PIHOLE_PORT"] = val.strip()
-                elif act == "net_pihole_dns":
-                    val = modal_input(stdscr, "Pi-hole DNS Port", state["PIHOLE_DNS_PORT"])
-                    if val is not None and val.strip():
-                        state["PIHOLE_DNS_PORT"] = val.strip()
                 elif act == "net_jellyfin":
                     val = modal_input(stdscr, "Jellyfin Port", state["JELLYFIN_PORT"])
                     if val is not None and val.strip():
@@ -1588,10 +1598,6 @@ def run_tui(stdscr: Any, state: dict[str, Any], state_file: str, install_script:
                         return state
                 elif act == "ld_toggle":
                     state["LAZYDOCKER_MODE"] = "skip" if state["LAZYDOCKER_MODE"] == "enable" else "enable"
-                elif act == "cred_pihole":
-                    val = modal_input(stdscr, "Pi-hole Web Password (empty to auto-generate)", state["PIHOLE_PASSWORD"], secret=True)
-                    if val is not None:
-                        state["PIHOLE_PASSWORD"] = val
                 elif act == "cred_rc_user":
                     val = modal_input(stdscr, "Rclone WebUI Username", state["RCLONE_USER"])
                     if val is not None and val.strip():
