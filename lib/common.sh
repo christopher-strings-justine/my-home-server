@@ -562,3 +562,190 @@ ensure_curses_tui() {
     TUI_USE_CURSES=1
   fi
 }
+
+# Used by caller scripts (install.sh)
+# shellcheck disable=SC2034
+CAPTURED_NAVIDROME_USER=""
+# shellcheck disable=SC2034
+CAPTURED_NAVIDROME_PASS=""
+# shellcheck disable=SC2034
+CAPTURED_JELLYFIN_API_KEY=""
+
+auto_capture_navidrome() {
+  local port="${1:-4533}"
+  local cur_user="${2:-}"
+  local cur_pass="${3:-}"
+  local non_interactive="${4:-0}"
+
+  # shellcheck disable=SC2034
+  CAPTURED_NAVIDROME_USER="$cur_user"
+  # shellcheck disable=SC2034
+  CAPTURED_NAVIDROME_PASS="$cur_pass"
+
+  command -v python3 >/dev/null 2>&1 || return 0
+
+  # Wait up to 15s for Navidrome /ping
+  local ok=0 i
+  for i in $(seq 1 15); do
+    if python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${port}/ping', timeout=1.5)" >/dev/null 2>&1; then
+      ok=1
+      break
+    fi
+    sleep 1
+  done
+  [[ "$ok" -eq 1 ]] || return 0
+
+  # If already provided, keep as-is
+  if [[ -n "$cur_user" && -n "$cur_pass" ]]; then
+    return 0
+  fi
+
+  # Try creating initial admin user automatically if Navidrome is fresh
+  local gen_pass=""
+  gen_pass="$(generate_random_secret 12)"
+  local created=""
+  created="$(python3 -c '
+import json, sys, urllib.request
+url = f"http://127.0.0.1:{sys.argv[1]}/auth/createAdmin"
+body = json.dumps({"username": "admin", "password": sys.argv[2]}).encode()
+req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+try:
+    with urllib.request.urlopen(req, timeout=3) as resp:
+        if 200 <= resp.status < 300:
+            print("CREATED")
+except Exception:
+    pass
+' "$port" "$gen_pass" || true)"
+
+  if [[ "$created" == "CREATED" ]]; then
+    # shellcheck disable=SC2034
+    CAPTURED_NAVIDROME_USER="admin"
+    # shellcheck disable=SC2034
+    CAPTURED_NAVIDROME_PASS="$gen_pass"
+    echo "Auto-created Navidrome admin user 'admin' (password saved to .env for Glance & Symfonium)."
+    return 0
+  fi
+
+  if [[ "$non_interactive" -eq 0 ]]; then
+    echo "Navidrome already has an admin user on disk."
+    if prompt_yes_no "Enter existing Navidrome login now so Glance shows Last Played music?" "Y"; then
+      local u="" p=""
+      u="$(prompt_with_default "Navidrome username" "admin")"
+      read -r -s -p "Navidrome password: " p
+      echo >&2
+      if [[ -n "$u" && -n "$p" ]]; then
+        # shellcheck disable=SC2034
+        CAPTURED_NAVIDROME_USER="$u"
+        # shellcheck disable=SC2034
+        CAPTURED_NAVIDROME_PASS="$p"
+      fi
+    fi
+  fi
+}
+
+auto_capture_jellyfin() {
+  local data_dir="${1}"
+  local port="${2:-8096}"
+  local cur_key="${3:-}"
+  local non_interactive="${4:-0}"
+
+  # shellcheck disable=SC2034
+  CAPTURED_JELLYFIN_API_KEY="$cur_key"
+  [[ -n "$cur_key" ]] && return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+
+  # 1. Inspect Jellyfin SQLite databases read-only for an existing Glance API key
+  local db_key=""
+  db_key="$(python3 -c '
+import glob, os, sqlite3, sys
+data_dir = sys.argv[1]
+for db_path in sorted(glob.glob(os.path.join(data_dir, "*.db"))):
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        cur = conn.cursor()
+        cur.execute("SELECT name FROM sqlite_master WHERE type=\"table\" AND name IN (\"ApiKeys\", \"Tokens\")")
+        tables = [r[0] for r in cur.fetchall()]
+        if "ApiKeys" in tables:
+            cur.execute("SELECT AccessToken FROM ApiKeys ORDER BY (Name=\"Glance\") DESC LIMIT 1")
+            row = cur.fetchone()
+            if row and row[0]:
+                print(row[0])
+                conn.close()
+                sys.exit(0)
+        conn.close()
+    except Exception:
+        pass
+' "$data_dir" || true)"
+
+  if [[ -n "$db_key" ]]; then
+    # shellcheck disable=SC2034
+    CAPTURED_JELLYFIN_API_KEY="$db_key"
+    echo "Auto-detected existing Jellyfin API key from database."
+    return 0
+  fi
+
+  # 2. Wait briefly for Jellyfin API to respond
+  local info_json="" i
+  for i in $(seq 1 20); do
+    info_json="$(python3 -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:${port}/System/Info/Public', timeout=2).read().decode())" 2>/dev/null || true)"
+    [[ -n "$info_json" ]] && break
+    sleep 1
+  done
+  [[ -n "$info_json" ]] || return 0
+
+  local wizard_done=""
+  wizard_done="$(python3 -c 'import json, sys; d=json.loads(sys.argv[1]); print("1" if d.get("StartupWizardCompleted") else "0")' "$info_json" 2>/dev/null || echo "0")"
+  if [[ "$wizard_done" != "1" ]]; then
+    echo "Note: Jellyfin first-time web wizard is not completed yet; finish setup in browser then re-run ./install.sh to auto-capture its API key for Glance."
+    return 0
+  fi
+
+  if [[ "$non_interactive" -eq 0 ]]; then
+    echo "Jellyfin is ready."
+    if prompt_yes_no "Authenticate once with your Jellyfin user/pass to auto-generate a Glance API key?" "Y"; then
+      local ju="" jp="" new_key=""
+      ju="$(prompt_with_default "Jellyfin username" "admin")"
+      read -r -s -p "Jellyfin password: " jp
+      echo >&2
+      new_key="$(python3 -c '
+import json, sys, urllib.request
+port, user, pwd = sys.argv[1], sys.argv[2], sys.argv[3]
+base = f"http://127.0.0.1:{port}"
+auth_hdr = "MediaBrowser Client=\"my-home-server\", Device=\"Installer\", DeviceId=\"mhs-1\", Version=\"1.0.0\""
+req = urllib.request.Request(
+    f"{base}/Users/AuthenticateByName",
+    data=json.dumps({"Username": user, "Pw": pwd}).encode(),
+    headers={"Content-Type": "application/json", "Authorization": auth_hdr},
+    method="POST",
+)
+try:
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        tok = json.loads(resp.read().decode()).get("AccessToken", "")
+except Exception:
+    sys.exit(0)
+if not tok:
+    sys.exit(0)
+tok_hdr = f"MediaBrowser Token=\"{tok}\""
+try:
+    req2 = urllib.request.Request(f"{base}/Auth/Keys?app=Glance", data=b"", headers={"Authorization": tok_hdr}, method="POST")
+    urllib.request.urlopen(req2, timeout=5).read()
+    req3 = urllib.request.Request(f"{base}/Auth/Keys", headers={"Authorization": tok_hdr})
+    with urllib.request.urlopen(req3, timeout=5) as resp3:
+        items = json.loads(resp3.read().decode()).get("Items") or []
+        for it in reversed(items):
+            if it.get("AppName") == "Glance" and it.get("AccessToken"):
+                print(it["AccessToken"])
+                sys.exit(0)
+except Exception:
+    pass
+' "$port" "$ju" "$jp" || true)"
+      if [[ -n "$new_key" ]]; then
+        # shellcheck disable=SC2034
+        CAPTURED_JELLYFIN_API_KEY="$new_key"
+        echo "Auto-generated Jellyfin API key for Glance (saved to .env)."
+      else
+        echo "Could not auto-create Jellyfin API key (check credentials or add JELLYFIN_API_KEY in .env later)." >&2
+      fi
+    fi
+  fi
+}

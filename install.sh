@@ -406,13 +406,15 @@ run_rclone_setup_interactive() {
   fi
 
   if prompt_yes_no "Authenticate/add a cloud storage remote interactively now?" "Y"; then
-    echo "Tip: On a headless/SSH server, select 'n' for auto-config during OAuth and run 'rclone authorize <provider>' on your laptop to paste the token."
-    "${DOCKER_CMD[@]}" exec -it rclone rclone config
+    echo "Running Rclone config on host network (so http://127.0.0.1:53682 OAuth opens cleanly in your browser)."
+    "${DOCKER_CMD[@]}" run --rm -it --network host \
+      -v "${ROOT_DIR}/data/rclone/config:/config/rclone" \
+      rclone/rclone:1.69.1 config
     existing_remotes="$("${DOCKER_CMD[@]}" exec rclone rclone listremotes 2>/dev/null || true)"
     if [[ "$QR_LOGIN_ENABLED" -eq 1 ]] && prompt_yes_no "Render a QR code for a cloud OAuth/auth URL to open on your phone?" "N"; then
       local oauth_url=""
       read -r -p "Paste OAuth/login URL: " oauth_url
-      [[ -n "$oauth_url" ]] && { ensure_qrencode; print_qr_code "Cloud OAuth Login" "$oauth_url"; }
+      if [[ -n "$oauth_url" ]]; then ensure_qrencode; print_qr_code "Cloud OAuth Login" "$oauth_url"; fi
     fi
   fi
 
@@ -439,11 +441,14 @@ execute_install_pipeline() {
 
   if [[ "$TAILSCALE_MODE" == "enable" ]]; then
     if [[ -z "$TAILSCALE_IP" ]] || ! tailscale status >/dev/null 2>&1; then
-      setup_tailscale_host "$TAILSCALE_AUTHKEY" "$NON_INTERACTIVE" "$TAILSCALE_USE_QR" "$TAILSCALE_SSH"
-      TAILSCALE_IP="$TAILSCALE_DETECTED_IP"
-      TAILSCALE_DNS="$TAILSCALE_DETECTED_DNS"
+      if ! setup_tailscale_host "$TAILSCALE_AUTHKEY" "$NON_INTERACTIVE" "$TAILSCALE_USE_QR" "$TAILSCALE_SSH"; then
+        TAILSCALE_AUTHKEY=""
+      else
+        TAILSCALE_IP="$TAILSCALE_DETECTED_IP"
+        TAILSCALE_DNS="$TAILSCALE_DETECTED_DNS"
+      fi
     fi
-    [[ -n "$TAILSCALE_IP" ]] && HOST_IP="$TAILSCALE_IP"
+    if [[ -n "$TAILSCALE_IP" ]]; then HOST_IP="$TAILSCALE_IP"; fi
   fi
 
   if [[ "$LAZYDOCKER_MODE" == "enable" ]]; then
@@ -453,8 +458,12 @@ execute_install_pipeline() {
   build_profiles_and_env
 
   local -a COMPOSE_ARGS=(--env-file "$ENV_FILE" -f "${ROOT_DIR}/compose.yml")
-  [[ -f "${ROOT_DIR}/generated/compose.scrutiny-devices.yml" ]] && COMPOSE_ARGS+=(-f "${ROOT_DIR}/generated/compose.scrutiny-devices.yml")
-  [[ -f "${ROOT_DIR}/generated/compose.rclone-fuse.yml" ]] && COMPOSE_ARGS+=(-f "${ROOT_DIR}/generated/compose.rclone-fuse.yml")
+  if [[ -f "${ROOT_DIR}/generated/compose.scrutiny-devices.yml" ]]; then
+    COMPOSE_ARGS+=(-f "${ROOT_DIR}/generated/compose.scrutiny-devices.yml")
+  fi
+  if [[ -f "${ROOT_DIR}/generated/compose.rclone-fuse.yml" ]]; then
+    COMPOSE_ARGS+=(-f "${ROOT_DIR}/generated/compose.rclone-fuse.yml")
+  fi
 
   if [[ "$SKIP_UP" -eq 1 ]]; then
     echo "SKIP_UP=1: generated ${ENV_FILE} and service configs for profiles: ${COMPOSE_PROFILES:-none}"
@@ -472,8 +481,17 @@ execute_install_pipeline() {
   echo "Enforcing selected profiles (${COMPOSE_PROFILES:-none})..."
   "${DOCKER_COMPOSE_CMD[@]}" --env-file "$ENV_FILE" -f "${ROOT_DIR}/compose.yml" --profile '*' down --remove-orphans || true
 
-  if [[ -n "$COMPOSE_PROFILES" ]]; then
-    "${DOCKER_COMPOSE_CMD[@]}" "${COMPOSE_ARGS[@]}" up -d --remove-orphans
+  # 1. Start backend services FIRST so Jellyfin/Navidrome/Rclone are live before Glance
+  local -a BACKEND_SVCS=()
+  local p
+  IFS=',' read -r -a RAW_PROFS <<< "$COMPOSE_PROFILES"
+  for p in "${RAW_PROFS[@]:-}"; do
+    case "$p" in
+      caddy|pihole|jellyfin|navidrome|scrutiny|rclone) BACKEND_SVCS+=("$p") ;;
+    esac
+  done
+  if [[ ${#BACKEND_SVCS[@]} -gt 0 ]]; then
+    "${DOCKER_COMPOSE_CMD[@]}" "${COMPOSE_ARGS[@]}" up -d --remove-orphans "${BACKEND_SVCS[@]}"
   fi
 
   local unrelated=""
@@ -495,12 +513,35 @@ execute_install_pipeline() {
       configure_tailscale_serve "$USE_CADDY" "$CADDY_HTTP_PORT" "$dash_port" "$COMPOSE_PROFILES" "$PIHOLE_PORT" "$JELLYFIN_PORT" "$NAVIDROME_PORT" "$SCRUTINY_PORT" "$RCLONE_PORT"
       TAILSCALE_SERVE_ENABLED=1
       upsert_env_var "$ENV_FILE" "TAILSCALE_SERVE_ENABLED" "1"
-      "${ROOT_DIR}/scripts/generate-configs.sh" "$ENV_FILE"
     fi
   fi
 
   if [[ "$NON_INTERACTIVE" -eq 0 && "$in_tui" -eq 0 && ",${COMPOSE_PROFILES}," == *",rclone,"* ]]; then
     run_rclone_setup_interactive
+  fi
+
+  # 2. Configure & start Dashboard (Glance) LAST with automatic Jellyfin/Navidrome API capture
+  if [[ "$DASHBOARD" != "none" ]]; then
+    if [[ "$DASHBOARD" == "glance" ]]; then
+      echo ""
+      echo "=== Final Step: Configuring Glance Dashboard ==="
+      if [[ ",${COMPOSE_PROFILES}," == *",navidrome,"* ]]; then
+        auto_capture_navidrome "$NAVIDROME_PORT" "$NAVIDROME_USER" "$NAVIDROME_PASS" "$NON_INTERACTIVE"
+        NAVIDROME_USER="$CAPTURED_NAVIDROME_USER"
+        NAVIDROME_PASS="$CAPTURED_NAVIDROME_PASS"
+        upsert_env_var "$ENV_FILE" "NAVIDROME_USER" "$NAVIDROME_USER"
+        upsert_env_var "$ENV_FILE" "NAVIDROME_PASS" "$NAVIDROME_PASS"
+      fi
+      if [[ ",${COMPOSE_PROFILES}," == *",jellyfin,"* ]]; then
+        auto_capture_jellyfin "${ROOT_DIR}/data/jellyfin/config/data" "$JELLYFIN_PORT" "$JELLYFIN_API_KEY" "$NON_INTERACTIVE"
+        JELLYFIN_API_KEY="$CAPTURED_JELLYFIN_API_KEY"
+        upsert_env_var "$ENV_FILE" "JELLYFIN_API_KEY" "$JELLYFIN_API_KEY"
+      fi
+    fi
+    "${ROOT_DIR}/scripts/generate-configs.sh" "$ENV_FILE"
+    "${DOCKER_COMPOSE_CMD[@]}" "${COMPOSE_ARGS[@]}" up -d --remove-orphans "$DASHBOARD"
+  else
+    "${ROOT_DIR}/scripts/generate-configs.sh" "$ENV_FILE"
   fi
 
   echo ""
@@ -552,6 +593,25 @@ if [[ -n "$INTERNAL_ACTION" ]]; then
       build_profiles_and_env
       ensure_qrencode
       print_service_qr_codes "$ENV_FILE"
+      ;;
+    glance-refresh)
+      ensure_docker_running
+      build_profiles_and_env
+      if [[ ",${COMPOSE_PROFILES}," == *",navidrome,"* ]]; then
+        auto_capture_navidrome "$NAVIDROME_PORT" "$NAVIDROME_USER" "$NAVIDROME_PASS" 0
+        NAVIDROME_USER="$CAPTURED_NAVIDROME_USER"
+        NAVIDROME_PASS="$CAPTURED_NAVIDROME_PASS"
+        upsert_env_var "$ENV_FILE" "NAVIDROME_USER" "$NAVIDROME_USER"
+        upsert_env_var "$ENV_FILE" "NAVIDROME_PASS" "$NAVIDROME_PASS"
+      fi
+      if [[ ",${COMPOSE_PROFILES}," == *",jellyfin,"* ]]; then
+        auto_capture_jellyfin "${ROOT_DIR}/data/jellyfin/config/data" "$JELLYFIN_PORT" "$JELLYFIN_API_KEY" 0
+        JELLYFIN_API_KEY="$CAPTURED_JELLYFIN_API_KEY"
+        upsert_env_var "$ENV_FILE" "JELLYFIN_API_KEY" "$JELLYFIN_API_KEY"
+      fi
+      "${ROOT_DIR}/scripts/generate-configs.sh" "$ENV_FILE"
+      "${DOCKER_COMPOSE_CMD[@]}" --env-file "$ENV_FILE" -f "${ROOT_DIR}/compose.yml" up -d --remove-orphans "${DASHBOARD:-glance}"
+      export_state_to_json "$INTERNAL_STATE_FILE"
       ;;
     install)
       SKIP_UP=0

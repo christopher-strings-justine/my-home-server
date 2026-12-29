@@ -74,7 +74,7 @@ git clone https://github.com/christopher-strings-justine/my-home-server.git
 cd my-home-server
 ./install.sh
 ```
-Running `./install.sh` on an interactive terminal opens a native Python `curses` **split-screen TUI** (left 1/4 lists categories; right 3/4 shows live submenus & checkboxes as you navigate). Includes worldwide searchable Weather locations (`Continent/Country/State/City`), separate Clock (`12h`/`24h`) and Calendar (`monday`/`sunday`) toggles, and automatic fallback to a numbered CLI menu when piped or run with `--no-tui`. Missing data directories are created automatically without prompts.
+Running `./install.sh` on an interactive terminal opens a native Python `curses` **split-screen TUI** (left 1/4 lists categories; right 3/4 shows live submenus, checkboxes, and reactive dependent URLs as you edit). Tailscale QR login, Rclone host-network OAuth (`127.0.0.1:53682` directly into your browser), Worldwide Weather search (`Continent/Country/State/City`), separate Clock (`12h`/`24h`) and Calendar (`monday`/`sunday`) toggles, and Phone Hub QR all run inside the TUI. **Glance runs LAST** after backend containers start so Navidrome & Jellyfin APIs auto-configure cleanly. Falls back to the numbered CLI menu when piped or run with `--no-tui`.
 
 ### Non-Interactive Mode (Flags)
 ```bash
@@ -166,8 +166,8 @@ When running `./install.sh` without `--non-interactive`:
 ## Online Cloud Disks (Rclone)
 
 When `rclone` is enabled (`--apps ...,rclone`):
-1. In interactive mode, `install.sh` starts `rclone` and immediately prompts to authenticate/add your cloud storage accounts (Google Drive, Dropbox, Apple iCloud Drive, OneDrive, S3, Mega, etc.) via `docker exec -it rclone rclone config`.
-2. If you are on a headless/SSH server, select `n` when asked about auto-config browser auth and run `rclone authorize "<provider>"` on your laptop to paste the token.
+1. In the TUI (`Rclone Cloud Auth`), pick your provider (Google Drive, Dropbox, OneDrive, iCloud Drive, S3, etc.). OAuth runs on `--network host` and automatically launches your host browser (`http://127.0.0.1:53682`) so authentication succeeds locally without connection refused errors.
+2. In CLI mode, `install.sh` starts `rclone` and offers interactive `docker run --rm -it --network host ... rclone config` + optional live FUSE mount into `./data/cloud` (`/cloud:ro` inside Jellyfin & Navidrome).
 3. If `/dev/fuse` is available, `install.sh` also offers to mount your configured remote live into `./data/cloud` (`CLOUD_DATA_DIR`), which is automatically shared read-only at `/cloud` inside **Jellyfin** and **Navidrome**.
 4. You can also manage transfers visually via the Rclone WebUI at `http://<host-ip>:5572` (credentials saved in `.env`) or add more remotes anytime with `docker exec -it rclone rclone config`.
 

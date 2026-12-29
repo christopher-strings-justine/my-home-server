@@ -8,8 +8,14 @@ from __future__ import annotations
 import argparse
 import curses
 import json
+import os
+import queue
+import re
+import shutil
 import subprocess
 import sys
+import threading
+import time
 import urllib.parse
 import urllib.request
 from typing import Any
@@ -129,16 +135,16 @@ ALL_SERVICES = [
 LEFT_SECTIONS = [
     ("dashboard", "Dashboard"),
     ("services", "Services"),
-    ("local_dns", "URLs & Free DNS"),
+    ("local_dns", "URLs & Home DNS"),
     ("network", "Network & Ports"),
-    ("glance_widgets", "Glance Widgets"),
     ("paths", "Media & Paths"),
     ("tailscale", "Tailscale VPN"),
     ("rclone_cloud", "Rclone Cloud Auth"),
     ("lazydocker", "LazyDocker TUI"),
     ("credentials", "Credentials"),
-    ("qr_codes", "Phone & QR Connect"),
+    ("qr_codes", "Phone & Hub QR"),
     ("action_install", "Install & Start"),
+    ("glance_widgets", "Glance Setup (Last)"),
     ("action_dry", "Dry-run (.env)"),
     ("action_quit", "Quit"),
 ]
@@ -420,6 +426,409 @@ def run_in_tui_shell(stdscr: Any, state_file: str, state: dict[str, Any], instal
     return ans
 
 
+def show_popup_box(stdscr: Any, title: str, lines: list[str], wait_key: bool = True) -> None:
+    """Render a centered scrollable/clipped message box inside curses."""
+    max_y, max_x = stdscr.getmaxyx()
+    w = min(max(54, max_x - 6), 92)
+    h = min(max(10, len(lines) + 5), max_y - 2)
+    y = max(0, (max_y - h) // 2)
+    x = max(1, (max_x - w) // 2)
+    win = curses.newwin(h, w, y, x)
+    win.keypad(True)
+    win.erase()
+    win.box()
+    win.addnstr(1, 2, title, w - 4, curses.A_BOLD)
+    body_h = h - 4
+    for i, line in enumerate(lines[:body_h]):
+        win.addnstr(2 + i, 2, line, w - 4)
+    if wait_key:
+        win.addnstr(h - 2, 2, "Press Enter or Esc to continue...", w - 4, curses.A_DIM)
+    win.refresh()
+    if wait_key:
+        while True:
+            ch = win.get_wch()
+            if ch in ("\n", "\r", curses.KEY_ENTER, "\x1b", " "):
+                break
+
+
+def qr_tui_modal(stdscr: Any, state: dict[str, Any]) -> None:
+    """Display Tailscale/Dashboard QR + copyable Symfonium/Jellyfin endpoints inside curses."""
+    url = state.get("_DASH_URL", "")
+    lines: list[str] = [f"Homelab Hub URL: {url}", ""]
+    if url and url != "(none)" and shutil.which("qrencode"):
+        res = subprocess.run(["qrencode", "-t", "UTF8", "-m", "1", url], capture_output=True, text=True, check=False)
+        if res.returncode == 0 and res.stdout:
+            lines.extend(res.stdout.splitlines())
+    else:
+        lines.append("(Install 'qrencode' to display terminal QR code)")
+
+    lines.append("")
+    lines.append("Mobile App / Symfonium Endpoints:")
+    svcs = parse_csv(state.get("APPS_LIST", ""))
+    if "navidrome" in svcs:
+        lines.append(f"  Symfonium / Navidrome : {state.get('_NAVIDROME_URL', '')}")
+    if "jellyfin" in svcs:
+        lines.append(f"  Jellyfin Mobile/TV    : {state.get('_JELLYFIN_URL', '')}")
+    if "pihole" in svcs:
+        lines.append(f"  Pi-hole Admin         : {state.get('_PIHOLE_URL', '')}")
+    if "rclone" in svcs:
+        lines.append(f"  Rclone WebUI          : {state.get('_RCLONE_URL', '')}")
+    show_popup_box(stdscr, "Phone & Hub QR Connect", lines)
+
+
+def read_tailscale_status() -> tuple[str, str, str]:
+    """Return (BackendState, ipv4, magic_dns)."""
+    if not shutil.which("tailscale"):
+        return ("missing", "", "")
+    try:
+        res = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=3, check=False)
+        if res.returncode != 0 or not res.stdout.strip():
+            return ("stopped", "", "")
+        data = json.loads(res.stdout)
+        backend = str(data.get("BackendState") or "")
+        self_node = data.get("Self") or {}
+        dns = str(self_node.get("DNSName") or "").rstrip(".")
+        ips = self_node.get("TailscaleIPs") or []
+        ipv4 = next((str(ip) for ip in ips if "." in str(ip)), "")
+        return (backend, ipv4, dns)
+    except Exception:
+        return ("error", "", "")
+
+
+def tailscale_tui_connect(stdscr: Any, state: dict[str, Any]) -> None:
+    """Keep Tailscale QR login & status completely inside curses."""
+    if not shutil.which("tailscale"):
+        show_popup_box(stdscr, "Tailscale Not Installed", [
+            "Tailscale CLI is not installed yet.",
+            "Run 'Install & Start' with Tailscale enabled, or install tailscale first.",
+        ])
+        return
+
+    backend, ipv4, dns = read_tailscale_status()
+    if backend == "Running" and ipv4:
+        state["TAILSCALE_MODE"] = "enable"
+        state["TAILSCALE_IP"] = ipv4
+        state["TAILSCALE_DNS"] = dns
+        recompute_dependents(state)
+        show_popup_box(stdscr, "Tailscale Already Connected", [
+            f"Tailscale IPv4 : {ipv4}",
+            f"MagicDNS Host  : {dns}",
+            f"Updated Host IP -> {state['HOST_IP']}",
+            f"Dashboard URL   -> {state.get('_DASH_URL', '')}",
+        ])
+        return
+
+    sudo_pw: str | None = None
+    if os.geteuid() != 0 and subprocess.run(["sudo", "-n", "true"], capture_output=True, check=False).returncode != 0:
+        sudo_pw = modal_input(stdscr, "Enter sudo password for Tailscale", "", secret=True)
+        if sudo_pw is None:
+            return
+
+    cmd = ["tailscale", "up"]
+    if state.get("TAILSCALE_AUTHKEY"):
+        cmd.append(f"--auth-key={state['TAILSCALE_AUTHKEY']}")
+    elif state.get("TAILSCALE_USE_QR", "1") == "1":
+        cmd.append("--qr")
+    if state.get("TAILSCALE_SSH") == "1":
+        cmd.append("--ssh")
+
+    full_cmd = (["sudo", "-S"] + cmd) if os.geteuid() != 0 else cmd
+    proc = subprocess.Popen(
+        full_cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    if sudo_pw is not None and proc.stdin is not None:
+        try:
+            proc.stdin.write(sudo_pw + "\n")
+            proc.stdin.flush()
+            proc.stdin.close()
+        except Exception:
+            pass
+
+    q_lines: queue.Queue[str] = queue.Queue()
+
+    def _reader() -> None:
+        assert proc.stdout is not None
+        for raw in proc.stdout:
+            q_lines.put(raw.rstrip("\n"))
+        q_lines.put("__EOF__")
+
+    threading.Thread(target=_reader, daemon=True).start()
+
+    lines_buf: list[str] = ["Connecting to Tailscale..."]
+    auth_url = ""
+    opened_browser = False
+
+    max_y, max_x = stdscr.getmaxyx()
+    w = min(max(60, max_x - 4), 96)
+    h = max(18, max_y - 2)
+    win = curses.newwin(h, w, max(0, (max_y - h) // 2), max(1, (max_x - w) // 2))
+    win.keypad(True)
+    win.nodelay(True)
+
+    try:
+        while True:
+            while True:
+                try:
+                    ln = q_lines.get_nowait()
+                except queue.Empty:
+                    break
+                if ln == "__EOF__":
+                    continue
+                if "Sorry, try again" in ln or "incorrect password" in ln.lower():
+                    lines_buf.append(ln)
+                elif "[sudo] password" not in ln:
+                    lines_buf.append(ln)
+                m = re.search(r"https://login\.tailscale\.com/\S+", ln)
+                if m:
+                    auth_url = m.group(0)
+                    if not opened_browser and shutil.which("xdg-open"):
+                        opened_browser = True
+                        subprocess.Popen(["xdg-open", auth_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            backend, ipv4, dns = read_tailscale_status()
+            if backend == "Running" and ipv4:
+                state["TAILSCALE_MODE"] = "enable"
+                state["TAILSCALE_IP"] = ipv4
+                state["TAILSCALE_DNS"] = dns
+                recompute_dependents(state)
+                show_popup_box(stdscr, "Tailscale Connected!", [
+                    f"Tailscale IPv4 : {ipv4}",
+                    f"MagicDNS Host  : {dns}",
+                    f"Updated Host IP -> {state['HOST_IP']}",
+                ])
+                return
+
+            if proc.poll() is not None and proc.returncode != 0:
+                err_lines = lines_buf[-12:]
+                if any("invalid key" in l.lower() for l in err_lines):
+                    state["TAILSCALE_AUTHKEY"] = ""
+                    err_lines.append("")
+                    err_lines.append("Cleared invalid Tailscale auth key. Try QR login next!")
+                show_popup_box(stdscr, "Tailscale Login Failed", err_lines)
+                return
+
+            win.erase()
+            win.box()
+            win.addnstr(1, 2, "Tailscale Login (Inside TUI - Scan QR or Approve in Browser)", w - 4, curses.A_BOLD)
+            if auth_url:
+                win.addnstr(2, 2, f"Auth URL: {auth_url}", w - 4)
+            display = [ln for ln in lines_buf if ln.strip()][- (h - 6):]
+            for i, ln in enumerate(display):
+                win.addnstr(3 + i, 2, ln, w - 4)
+            win.addnstr(h - 2, 2, "Waiting for approval... (Esc to cancel, o to re-open browser)", w - 4, curses.A_DIM)
+            win.refresh()
+
+            try:
+                ch = win.get_wch()
+                if ch == "\x1b":
+                    proc.terminate()
+                    return
+                if ch in ("o", "O") and auth_url and shutil.which("xdg-open"):
+                    subprocess.Popen(["xdg-open", auth_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except curses.error:
+                pass
+            time.sleep(0.25)
+    finally:
+        win.nodelay(False)
+        if proc.poll() is None:
+            proc.terminate()
+
+
+def get_docker_cmd(stdscr: Any) -> list[str] | None:
+    if subprocess.run(["docker", "info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode == 0:
+        return ["docker"]
+    if subprocess.run(["sudo", "-n", "docker", "info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode == 0:
+        return ["sudo", "-n", "docker"]
+    pw = modal_input(stdscr, "Enter sudo password for Docker (rclone auth)", "", secret=True)
+    if pw is None:
+        return None
+    chk = subprocess.run(["sudo", "-S", "true"], input=pw + "\n", text=True, capture_output=True, check=False)
+    if chk.returncode != 0:
+        show_popup_box(stdscr, "Sudo Failed", ["Invalid sudo password."])
+        return None
+    return ["sudo", "-n", "docker"]
+
+
+def rclone_tui_connect(stdscr: Any, state_file: str, state: dict[str, Any], install_script: str) -> None:
+    """In-TUI Cloud Provider picker + host-network OAuth so 127.0.0.1:53682 works in browser."""
+    providers = [
+        ("drive", "Google Drive (OAuth via host browser)"),
+        ("dropbox", "Dropbox (OAuth via host browser)"),
+        ("onedrive", "Microsoft OneDrive (OAuth via host browser)"),
+        ("box", "Box (OAuth via host browser)"),
+        ("pcloud", "pCloud (OAuth via host browser)"),
+        ("iclouddrive", "Apple iCloud Drive (interactive 2FA CLI)"),
+        ("s3", "Amazon S3 / Compatible (interactive CLI)"),
+        ("custom", "Full Rclone Menu (All 60+ providers on host network)"),
+    ]
+
+    max_y, max_x = stdscr.getmaxyx()
+    w = min(max(58, max_x - 8), 84)
+    h = len(providers) + 6
+    win = curses.newwin(h, w, max(1, (max_y - h) // 2), max(2, (max_x - w) // 2))
+    win.keypad(True)
+    idx = 0
+    picked_type = ""
+
+    while True:
+        win.erase()
+        win.box()
+        win.addnstr(1, 2, "Rclone Cloud Storage Setup (--network host OAuth)", w - 4, curses.A_BOLD)
+        win.addnstr(2, 2, "Select provider (Enter to connect, Esc to cancel):", w - 4, curses.A_DIM)
+        for i, (_, label) in enumerate(providers):
+            attr = curses.A_REVERSE if i == idx else curses.A_NORMAL
+            win.addnstr(4 + i, 2, f" {label}".ljust(w - 4), w - 4, attr)
+        win.refresh()
+
+        ch = win.get_wch()
+        if ch == "\x1b":
+            return
+        if ch in (curses.KEY_UP, "k"):
+            idx = (idx - 1) % len(providers)
+        elif ch in (curses.KEY_DOWN, "j"):
+            idx = (idx + 1) % len(providers)
+        elif ch in ("\n", "\r", curses.KEY_ENTER):
+            picked_type = providers[idx][0]
+            break
+
+    if picked_type in ("iclouddrive", "s3", "custom"):
+        if install_script:
+            run_in_tui_shell(stdscr, state_file, state, install_script, "rclone")
+        return
+
+    rname = modal_input(stdscr, f"Remote name for {picked_type}", picked_type)
+    if rname is None or not rname.strip():
+        return
+    rname = rname.strip().rstrip(":")
+
+    cid = modal_input(stdscr, "OAuth Client ID (leave empty for default)", "")
+    if cid is None:
+        return
+    csec = ""
+    if cid.strip():
+        csec_in = modal_input(stdscr, "OAuth Client Secret (leave empty if none)", "", secret=True)
+        if csec_in is None:
+            return
+        csec = csec_in.strip()
+
+    docker_cmd = get_docker_cmd(stdscr)
+    if not docker_cmd:
+        return
+
+    auth_cmd = docker_cmd + ["run", "--rm", "--network", "host", "rclone/rclone:1.69.1", "authorize", picked_type]
+    if cid.strip():
+        auth_cmd.append(cid.strip())
+        if csec:
+            auth_cmd.append(csec)
+
+    proc = subprocess.Popen(auth_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    q_lines: queue.Queue[str] = queue.Queue()
+
+    def _rclone_reader() -> None:
+        assert proc.stdout is not None
+        for raw in proc.stdout:
+            q_lines.put(raw.rstrip("\n"))
+        q_lines.put("__EOF__")
+
+    threading.Thread(target=_rclone_reader, daemon=True).start()
+
+    out_lines: list[str] = []
+    oauth_url = ""
+    opened = False
+    token_json = ""
+
+    w2 = min(max(60, max_x - 6), 92)
+    h2 = 14
+    win2 = curses.newwin(h2, w2, max(1, (max_y - h2) // 2), max(2, (max_x - w2) // 2))
+    win2.keypad(True)
+    win2.nodelay(True)
+
+    try:
+        while True:
+            done_eof = False
+            while True:
+                try:
+                    ln = q_lines.get_nowait()
+                except queue.Empty:
+                    break
+                if ln == "__EOF__":
+                    done_eof = True
+                    break
+                out_lines.append(ln)
+                m = re.search(r"http://127\.0\.0\.1:53682/\S+", ln)
+                if m:
+                    oauth_url = m.group(0)
+                    if not opened and shutil.which("xdg-open"):
+                        opened = True
+                        subprocess.Popen(["xdg-open", oauth_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if ln.strip().startswith("{") and "access_token" in ln:
+                    token_json = ln.strip()
+
+            win2.erase()
+            win2.box()
+            win2.addnstr(1, 2, f"Authorizing '{rname}' ({picked_type}) via Host Network (127.0.0.1:53682)", w2 - 4, curses.A_BOLD)
+            if oauth_url:
+                win2.addnstr(3, 2, f"Browser URL: {oauth_url}", w2 - 4)
+                win2.addnstr(4, 2, "Opened browser automatically (or press 'o' to open, Esc to cancel).", w2 - 4, curses.A_DIM)
+            else:
+                win2.addnstr(3, 2, "Starting Rclone OAuth listener on 127.0.0.1:53682...", w2 - 4)
+            for i, ln in enumerate(out_lines[-(h2 - 8):]):
+                win2.addnstr(6 + i, 2, ln, w2 - 4, curses.A_DIM)
+            win2.refresh()
+
+            if done_eof or proc.poll() is not None:
+                break
+
+            try:
+                ch = win2.get_wch()
+                if ch == "\x1b":
+                    proc.terminate()
+                    return
+                if ch in ("o", "O") and oauth_url and shutil.which("xdg-open"):
+                    subprocess.Popen(["xdg-open", oauth_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except curses.error:
+                pass
+            time.sleep(0.2)
+    finally:
+        win2.nodelay(False)
+
+    if not token_json:
+        show_popup_box(stdscr, "Rclone Auth Failed", out_lines[-10:] or ["No OAuth token received."])
+        return
+
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    cfg_dir = os.path.join(repo_root, "data", "rclone", "config")
+    os.makedirs(cfg_dir, exist_ok=True)
+    create_cmd = docker_cmd + [
+        "run", "--rm", "--network", "host",
+        "-v", f"{cfg_dir}:/config/rclone",
+        "rclone/rclone:1.69.1", "config", "create", rname, picked_type,
+        f"token={token_json}",
+    ]
+    if cid.strip():
+        create_cmd.append(f"client_id={cid.strip()}")
+        if csec:
+            create_cmd.append(f"client_secret={csec}")
+    if picked_type == "drive":
+        create_cmd.append("scope=drive")
+
+    res = subprocess.run(create_cmd, capture_output=True, text=True, check=False)
+    if res.returncode == 0:
+        if "rclone" not in parse_csv(state["APPS_LIST"]):
+            state["APPS_LIST"] = toggle_csv(state["APPS_LIST"], "rclone")
+            recompute_dependents(state)
+        show_popup_box(stdscr, "Cloud Remote Added!", [
+            f"Remote '{rname}:' ({picked_type}) saved to ./data/rclone/config/rclone.conf",
+            "Use Rclone WebUI or 'rclone mount' into ./data/cloud after starting.",
+        ])
+    else:
+        show_popup_box(stdscr, "Save Remote Error", [res.stderr or res.stdout or "Failed to write rclone.conf"])
+
+
 def build_right_items(sec_id: str, state: dict[str, Any]) -> list[tuple[str, str]]:
     svcs = parse_csv(state["APPS_LIST"])
     if sec_id == "dashboard":
@@ -447,9 +856,9 @@ def build_right_items(sec_id: str, state: dict[str, Any]) -> list[tuple[str, str
         hm = state["WRITE_HOSTS_MODE"]
         hm_label = "yes (/etc/hosts)" if hm == "enable" else ("no" if hm == "skip" else "prompt if needed")
         return [
-            ("um_direct", f"{'(*)' if um == 'direct' else '( )'} URL Mode: direct     (IP:port / Tailscale HTTPS - works everywhere, no DNS setup)"),
-            ("um_dns", f"{'(*)' if um == 'custom-dns' else '( )'} URL Mode: custom-dns (*.{dom} via Caddy; requires router/client Pi-hole DNS)"),
-            ("dns:home.arpa", f"{'(*)' if dom == 'home.arpa' else '( )'} Domain: home.arpa     (RFC 8375 free local DNS)"),
+            ("um_direct", f"{'(*)' if um == 'direct' else '( )'} URL Mode: direct     (IP:port / Tailscale HTTPS - home LAN & Tailscale VPN only)"),
+            ("um_dns", f"{'(*)' if um == 'custom-dns' else '( )'} URL Mode: custom-dns (*.{dom} private Home/Tailscale DNS via Pi-hole/hosts)"),
+            ("dns:home.arpa", f"{'(*)' if dom == 'home.arpa' else '( )'} Domain: home.arpa     (private local DNS - never exposed publicly)"),
             ("dns:mylab.lan", f"{'(*)' if dom == 'mylab.lan' else '( )'} Domain: mylab.lan"),
             ("dns:homelab.local", f"{'(*)' if dom == 'homelab.local' else '( )'} Domain: homelab.local"),
             ("dns_custom", f"Custom any-name domain  (current: {dom})"),
@@ -473,10 +882,11 @@ def build_right_items(sec_id: str, state: dict[str, Any]) -> list[tuple[str, str
             ("net_scrutiny", f"Scrutiny Port     : {state['SCRUTINY_PORT']}  -> {state.get('_SCRUTINY_URL', '')}"),
         ]
     if sec_id == "glance_widgets":
-        jf_status = "configured" if state["JELLYFIN_API_KEY"] else "unset"
-        nd_status = f"configured ({state['NAVIDROME_USER']})" if (state["NAVIDROME_USER"] and state["NAVIDROME_PASS"]) else "unset"
+        jf_status = "configured" if state["JELLYFIN_API_KEY"] else "auto-capture after install"
+        nd_status = f"configured ({state['NAVIDROME_USER']})" if (state["NAVIDROME_USER"] and state["NAVIDROME_PASS"]) else "auto-setup/capture after install"
         w_label = state.get("GLANCE_WEATHER_LABEL") or state["GLANCE_WEATHER_LOCATION"]
         return [
+            ("act_glance_refresh", "==> Auto-Capture Jellyfin/Navidrome APIs & Start/Reload Glance Now"),
             ("gw_location", f"Weather Location (Worldwide Search) : {w_label}"),
             ("gw_units", f"Weather Units (metric / imperial)   : {state['GLANCE_WEATHER_UNITS']}"),
             ("gw_clock", f"Clock Time Format (24h / 12h)       : {state['GLANCE_HOUR_FORMAT']}"),
@@ -485,6 +895,7 @@ def build_right_items(sec_id: str, state: dict[str, Any]) -> list[tuple[str, str
             ("gw_comm", f"Community Feeds (selfh+dev/dev/URL) : {state.get('GLANCE_COMMUNITY_FEEDS', 'selfh+dev')}"),
             ("gw_jf", f"Jellyfin Videos API Key             : {jf_status}"),
             ("gw_nd", f"Navidrome Music Login (Market slot) : {nd_status}"),
+            ("info", "Glance always configures & starts LAST so API keys auto-connect."),
         ]
     if sec_id == "paths":
         return [
@@ -799,12 +1210,14 @@ def run_tui(stdscr: Any, state: dict[str, Any], state_file: str, install_script:
                         state["TAILSCALE_AUTHKEY"] = val.strip()
                 elif act == "ts_serve":
                     state["TAILSCALE_SERVE_MODE"] = "skip" if state["TAILSCALE_SERVE_MODE"] == "enable" else "enable"
-                elif act == "act_tailscale" and install_script:
-                    run_in_tui_shell(stdscr, state_file, state, install_script, "tailscale")
-                elif act == "act_rclone" and install_script:
-                    run_in_tui_shell(stdscr, state_file, state, install_script, "rclone")
-                elif act == "act_qr" and install_script:
-                    run_in_tui_shell(stdscr, state_file, state, install_script, "qr")
+                elif act == "act_tailscale":
+                    tailscale_tui_connect(stdscr, state)
+                elif act == "act_rclone":
+                    rclone_tui_connect(stdscr, state_file, state, install_script)
+                elif act == "act_qr":
+                    qr_tui_modal(stdscr, state)
+                elif act == "act_glance_refresh" and install_script:
+                    run_in_tui_shell(stdscr, state_file, state, install_script, "glance-refresh")
                 elif act == "ld_toggle":
                     state["LAZYDOCKER_MODE"] = "skip" if state["LAZYDOCKER_MODE"] == "enable" else "enable"
                 elif act == "cred_pihole":
@@ -875,6 +1288,8 @@ def main() -> int:
         items = build_right_items("glance_widgets", state)
         assert any(k == "gw_clock" for k, _ in items)
         assert any(k == "gw_cal" for k, _ in items)
+        sec_ids = [s[0] for s in LEFT_SECTIONS]
+        assert sec_ids.index("glance_widgets") > sec_ids.index("action_install")
         print("tui.py self-test OK")
         return 0
 
