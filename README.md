@@ -43,7 +43,7 @@ Pick **one** dashboard (or `none`):
 
 | Option | Image | Default Port | Notes |
 | --- | --- | --- | --- |
-| `glance` *(default)* | `glanceapp/glance:v0.8.4` | `3000` | Official Glance UI with `server-stats` & dynamic `monitor` widgets |
+| `glance` *(default)* | `glanceapp/glance:v0.8.4` | `3000` | Official 3-column layout: Calendar + **Hot News** (left), Hacker News/Lobsters + **Jellyfin Last Played & Most Viewed** + Reddit (center), Weather + Server Stats + **Navidrome Last Played Music** (right), plus `Homelab` monitor tab |
 | `homarr` | `ghcr.io/homarr-labs/homarr:v1.14.0` | `7575` | Official Homarr dashboard (`HOMARR_ENCRYPTION_KEY` auto-generated) |
 | `homer` | `b4bz/homer:v25.03.2` | `8085` | Lightweight static dashboard generated from selected services |
 | `none` | — | — | Run services headless without any dashboard container |
@@ -124,6 +124,10 @@ cd my-home-server
 | `--rclone-user` | Username string | `admin` | Rclone WebUI HTTP Basic Auth username |
 | `--rclone-pass` | Password string | Auto-generated | Rclone WebUI password (saved in `.env`) |
 | `--pihole-password` | Password string | Auto-generated | Pi-hole web UI password (saved in `.env`) |
+| `--weather-location` | City/Region string | `New York, United States` | Glance Weather widget location |
+| `--jellyfin-api-key` | Jellyfin API key | Empty | Enables Glance **Last Played & Most Viewed** Jellyfin video cards |
+| `--navidrome-user` | Username string | Empty | Navidrome user for Glance **Last Played Music** widget |
+| `--navidrome-pass` | Password string | Empty | Navidrome password for Glance **Last Played Music** widget |
 | `-h`, `--help` | Flag *(no value)* | — | Show CLI help message and exit |
 
 ### 2. How to Give Interactive Inputs (`./install.sh`)

@@ -6,6 +6,11 @@ services:
     restart: unless-stopped
     ports:
       - "${DASHBOARD_BIND_IP:-0.0.0.0}:${GLANCE_PORT:-3000}:8080"
+    environment:
+      GLANCE_WEATHER_LOCATION: "${GLANCE_WEATHER_LOCATION:-New York, United States}"
+      JELLYFIN_API_KEY: "${JELLYFIN_API_KEY:-}"
+      NAVIDROME_USER: "${NAVIDROME_USER:-}"
+      NAVIDROME_PASS: "${NAVIDROME_PASS:-}"
     volumes:
       - ./generated/glance:/app/config:ro
     networks:

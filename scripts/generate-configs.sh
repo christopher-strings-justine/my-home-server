@@ -20,6 +20,10 @@ HOMELAB_DOMAIN="${HOMELAB_DOMAIN:-localhost}"
 TAILSCALE_DNS="${TAILSCALE_DNS:-}"
 USE_CADDY="${USE_CADDY:-0}"
 PIHOLE_DNSMASQ_DIR="${PIHOLE_DNSMASQ_DIR:-${ROOT_DIR}/data/pihole/etc-dnsmasq.d}"
+GLANCE_WEATHER_LOCATION="${GLANCE_WEATHER_LOCATION:-New York, United States}"
+JELLYFIN_API_KEY="${JELLYFIN_API_KEY:-}"
+NAVIDROME_USER="${NAVIDROME_USER:-}"
+NAVIDROME_PASS="${NAVIDROME_PASS:-}"
 
 has_profile() {
   local target="$1"
@@ -61,26 +65,26 @@ if has_profile "pihole"; then
         url: \"${u}\"")
 fi
 
+JELLYFIN_WEB_URL="$(service_url "jellyfin" "${JELLYFIN_PORT:-8096}")"
 if has_profile "jellyfin"; then
   HOST_NAMES+=("jellyfin.${HOMELAB_DOMAIN}")
-  u="$(service_url "jellyfin" "${JELLYFIN_PORT:-8096}")"
   MONITOR_BLOCKS+=("              - title: Jellyfin Media
-                url: ${u}
+                url: ${JELLYFIN_WEB_URL}
                 check-url: http://jellyfin:8096/health")
   HOMER_ITEMS+=("      - name: \"Jellyfin\"
         subtitle: \"Media Server\"
-        url: \"${u}\"")
+        url: \"${JELLYFIN_WEB_URL}\"")
 fi
 
+NAVIDROME_WEB_URL="$(service_url "navidrome" "${NAVIDROME_PORT:-4533}")"
 if has_profile "navidrome"; then
   HOST_NAMES+=("navidrome.${HOMELAB_DOMAIN}")
-  u="$(service_url "navidrome" "${NAVIDROME_PORT:-4533}")"
   MONITOR_BLOCKS+=("              - title: Navidrome Music
-                url: ${u}
+                url: ${NAVIDROME_WEB_URL}
                 check-url: http://navidrome:4533/ping")
   HOMER_ITEMS+=("      - name: \"Navidrome\"
         subtitle: \"Music Server\"
-        url: \"${u}\"")
+        url: \"${NAVIDROME_WEB_URL}\"")
 fi
 
 if has_profile "scrutiny"; then
@@ -114,6 +118,11 @@ if has_profile "caddy"; then
 fi
 
 # 1. Generate Glance config (official glanceapp/glance)
+# 3-column Home layout:
+# - Left: Calendar + Hot News (replaces generic RSS Feed)
+# - Center: Hacker News/Lobsters + Videos (Jellyfin Last Played -> Most Viewed) + Reddit
+# - Right: Weather + Server Stats + Last Played Navidrome Music (replaces Markets)
+# Plus a dedicated Homelab tab for service monitors.
 GLANCE_YML="${ROOT_DIR}/generated/glance/glance.yml"
 {
   cat <<'EOF'
@@ -122,17 +131,189 @@ pages:
     columns:
       - size: small
         widgets:
+          - type: calendar
+            first-day-of-week: monday
+
+          - type: rss
+            title: Hot News
+            limit: 12
+            collapse-after: 5
+            cache: 30m
+            feeds:
+              - url: https://feeds.bbci.co.uk/news/rss.xml
+                title: BBC News
+              - url: https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml
+                title: NY Times
+              - url: https://feeds.arstechnica.com/arstechnica/index
+                title: Ars Technica
+
+      - size: full
+        widgets:
+          - type: group
+            widgets:
+              - type: hacker-news
+              - type: lobsters
+EOF
+
+  if has_profile "jellyfin" && [[ -n "$JELLYFIN_API_KEY" ]]; then
+    cat <<EOF
+          - type: custom-api
+            title: Videos (Jellyfin - Last Played & Most Viewed)
+            url: http://jellyfin:8096/Users
+            cache: 5m
+            headers:
+              X-Emby-Token: "\${JELLYFIN_API_KEY}"
+            template: |
+              {{ \$uid := .JSON.String "0.Id" }}
+              {{ if not \$uid }}
+                <p class="color-subdue">No Jellyfin users found.</p>
+              {{ else }}
+                {{ \$played := newRequest (concat "http://jellyfin:8096/Users/" \$uid "/Items") | withParameter "Recursive" "true" | withParameter "IncludeItemTypes" "Movie,Episode,Video" | withParameter "SortBy" "DatePlayed" | withParameter "SortOrder" "Descending" | withParameter "Filters" "IsPlayed" | withParameter "Limit" "6" | withHeader "X-Emby-Token" "\${JELLYFIN_API_KEY}" | getResponse }}
+                {{ \$most := newRequest (concat "http://jellyfin:8096/Users/" \$uid "/Items") | withParameter "Recursive" "true" | withParameter "IncludeItemTypes" "Movie,Episode,Video" | withParameter "SortBy" "PlayCount" | withParameter "SortOrder" "Descending" | withParameter "Limit" "6" | withHeader "X-Emby-Token" "\${JELLYFIN_API_KEY}" | getResponse }}
+                <div class="size-h5 color-subdue" style="margin-bottom: 6px;">LAST PLAYED</div>
+                <div style="display: flex; overflow-x: auto; gap: 12px; padding-bottom: 10px; scroll-snap-type: x mandatory;">
+                  {{ range \$played.JSON.Array "Items" }}
+                    <a href="${JELLYFIN_WEB_URL}/web/#/details?id={{ .String "Id" }}" target="_blank" rel="noreferrer" style="flex: 0 0 175px; scroll-snap-align: start; text-decoration: none;">
+                      <img src="${JELLYFIN_WEB_URL}/Items/{{ .String "Id" }}/Images/Primary?maxWidth=320&quality=80" alt="{{ .String "Name" }}" style="width: 100%; height: 100px; object-fit: cover; border-radius: 6px; background: rgba(255,255,255,0.06);" />
+                      <div class="color-primary" style="font-size: 13px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ .String "Name" }}</div>
+                      <div class="color-subdue" style="font-size: 11px;">Last Played • {{ .Int "UserData.PlayCount" }} plays</div>
+                    </a>
+                  {{ else }}
+                    <span class="color-subdue">No recently played videos yet.</span>
+                  {{ end }}
+                </div>
+                <div class="size-h5 color-subdue" style="margin: 8px 0 6px 0;">MOST VIEWED</div>
+                <div style="display: flex; overflow-x: auto; gap: 12px; padding-bottom: 6px; scroll-snap-type: x mandatory;">
+                  {{ range \$most.JSON.Array "Items" }}
+                    {{ if gt (.Int "UserData.PlayCount") 0 }}
+                    <a href="${JELLYFIN_WEB_URL}/web/#/details?id={{ .String "Id" }}" target="_blank" rel="noreferrer" style="flex: 0 0 175px; scroll-snap-align: start; text-decoration: none;">
+                      <img src="${JELLYFIN_WEB_URL}/Items/{{ .String "Id" }}/Images/Primary?maxWidth=320&quality=80" alt="{{ .String "Name" }}" style="width: 100%; height: 100px; object-fit: cover; border-radius: 6px; background: rgba(255,255,255,0.06);" />
+                      <div class="color-primary" style="font-size: 13px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ .String "Name" }}</div>
+                      <div class="color-subdue" style="font-size: 11px;">{{ .Int "UserData.PlayCount" }} views</div>
+                    </a>
+                    {{ end }}
+                  {{ else }}
+                    <span class="color-subdue">No play counts recorded yet.</span>
+                  {{ end }}
+                </div>
+              {{ end }}
+EOF
+  elif has_profile "jellyfin"; then
+    cat <<EOF
+          - type: html
+            title: Videos (Jellyfin - Last Played & Most Viewed)
+            source: |
+              <div class="color-subdue" style="padding: 8px 0;">
+                <p>Jellyfin is enabled. Add your API key (<strong>Jellyfin &rarr; Dashboard &rarr; API Keys</strong>) as <code>JELLYFIN_API_KEY</code> in <code>.env</code> and re-run <code>./install.sh</code> to display Last Played followed by Most Viewed videos here.</p>
+                <p><a class="color-primary" href="${JELLYFIN_WEB_URL}" target="_blank" rel="noreferrer">Open Jellyfin &rarr;</a></p>
+              </div>
+EOF
+  else
+    cat <<'EOF'
+          - type: html
+            title: Videos (Jellyfin)
+            source: |
+              <div class="color-subdue" style="padding: 8px 0;">
+                Enable the <code>jellyfin</code> profile in <code>./install.sh</code> to show Last Played &amp; Most Viewed Jellyfin videos here.
+              </div>
+EOF
+  fi
+
+  cat <<'EOF'
+          - type: group
+            widgets:
+              - type: reddit
+                subreddit: technology
+                show-thumbnails: true
+              - type: reddit
+                subreddit: science
+                show-thumbnails: true
+              - type: reddit
+                subreddit: selfhosted
+                show-thumbnails: true
+
+      - size: small
+        widgets:
+          - type: weather
+            location: ${GLANCE_WEATHER_LOCATION}
+            units: metric
+            hour-format: 24h
+
           - type: server-stats
             servers:
               - type: local
                 name: Home Server
-          - type: clock
-            hour-format: 24h
-      - size: full
-        widgets:
 EOF
+
+  if has_profile "navidrome" && [[ -n "$NAVIDROME_USER" && -n "$NAVIDROME_PASS" ]]; then
+    cat <<EOF
+          - type: custom-api
+            title: Last Played Music (Navidrome)
+            url: http://navidrome:4533/rest/getAlbumList2.view
+            cache: 2m
+            parameters:
+              type: recent
+              size: "6"
+              u: "\${NAVIDROME_USER}"
+              p: "\${NAVIDROME_PASS}"
+              v: "1.16.1"
+              c: "glance"
+              f: "json"
+            subrequests:
+              nowplaying:
+                url: http://navidrome:4533/rest/getNowPlaying.view
+                parameters:
+                  u: "\${NAVIDROME_USER}"
+                  p: "\${NAVIDROME_PASS}"
+                  v: "1.16.1"
+                  c: "glance"
+                  f: "json"
+            template: |
+              <ul class="list list-gap-10">
+                {{ range .Subrequest.nowplaying.JSON.Array "subsonic-response.nowPlaying.entry" }}
+                  <li>
+                    <a class="size-h4 color-primary" href="${NAVIDROME_WEB_URL}" target="_blank" rel="noreferrer">&#9654; {{ .String "title" }}</a>
+                    <div class="color-subdue">{{ .String "artist" }} &bull; Playing now</div>
+                  </li>
+                {{ end }}
+                {{ range .JSON.Array "subsonic-response.albumList2.album" }}
+                  <li>
+                    <a class="size-h4 color-primary" href="${NAVIDROME_WEB_URL}/app/#/album/{{ .String "id" }}/show" target="_blank" rel="noreferrer">{{ .String "name" }}</a>
+                    <div class="color-subdue">{{ .String "artist" }} &bull; {{ .Int "playCount" }} plays</div>
+                  </li>
+                {{ else }}
+                  <li class="color-subdue">No recently played Navidrome tracks yet.</li>
+                {{ end }}
+              </ul>
+EOF
+  elif has_profile "navidrome"; then
+    cat <<EOF
+          - type: html
+            title: Last Played Music (Navidrome)
+            source: |
+              <div class="color-subdue" style="padding: 8px 0;">
+                <p>Navidrome is enabled. Set <code>NAVIDROME_USER</code> and <code>NAVIDROME_PASS</code> in <code>.env</code> and re-run <code>./install.sh</code> to show Last Played music here.</p>
+                <p><a class="color-primary" href="${NAVIDROME_WEB_URL}" target="_blank" rel="noreferrer">Open Navidrome &rarr;</a></p>
+              </div>
+EOF
+  else
+    cat <<'EOF'
+          - type: html
+            title: Last Played Music (Navidrome)
+            source: |
+              <div class="color-subdue" style="padding: 8px 0;">
+                Enable the <code>navidrome</code> profile in <code>./install.sh</code> to show Last Played Navidrome music here.
+              </div>
+EOF
+  fi
+
   if [[ ${#MONITOR_BLOCKS[@]} -gt 0 ]]; then
     cat <<'EOF'
+
+  - name: Homelab
+    columns:
+      - size: full
+        widgets:
           - type: monitor
             title: Homelab Services
             cache: 30s
@@ -141,16 +322,6 @@ EOF
     for block in "${MONITOR_BLOCKS[@]}"; do
       printf '%s\n' "$block"
     done
-  else
-    cat <<'EOF'
-          - type: bookmarks
-            title: Homelab Services
-            groups:
-              - title: Getting Started
-                links:
-                  - title: No extra services selected
-                    url: "#"
-EOF
   fi
 } > "$GLANCE_YML"
 

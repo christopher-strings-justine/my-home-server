@@ -27,6 +27,10 @@ WRITE_HOSTS_MODE="prompt"     # prompt | enable | skip
 
 # Optional service overrides
 GLANCE_PORT="3000"
+GLANCE_WEATHER_LOCATION="New York, United States"
+JELLYFIN_API_KEY=""
+NAVIDROME_USER=""
+NAVIDROME_PASS=""
 HOMARR_PORT="7575"
 HOMER_PORT="8085"
 PIHOLE_PORT="8080"
@@ -83,6 +87,10 @@ Options:
   --rclone-user USER           Rclone WebUI username (default: admin)
   --rclone-pass PASS           Rclone WebUI password (default: auto-generated)
   --pihole-password PASS       Pi-hole web password (default: auto-generated)
+  --weather-location LOC       Glance Weather widget city/location
+  --jellyfin-api-key KEY       Jellyfin API key for Glance Last Played / Most Viewed
+  --navidrome-user USER        Navidrome username for Glance Last Played music
+  --navidrome-pass PASS        Navidrome password for Glance Last Played music
   -h, --help                   Show this help message
 EOF
 }
@@ -115,6 +123,10 @@ while [[ $# -gt 0 ]]; do
     --rclone-user) RCLONE_USER="${2:?missing value}"; shift 2 ;;
     --rclone-pass) RCLONE_PASS="${2:?missing value}"; shift 2 ;;
     --pihole-password) PIHOLE_PASSWORD="${2:?missing value}"; shift 2 ;;
+    --weather-location) GLANCE_WEATHER_LOCATION="${2:?missing value}"; shift 2 ;;
+    --jellyfin-api-key) JELLYFIN_API_KEY="${2:?missing value}"; shift 2 ;;
+    --navidrome-user) NAVIDROME_USER="${2:?missing value}"; shift 2 ;;
+    --navidrome-pass) NAVIDROME_PASS="${2:?missing value}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
   esac
@@ -188,6 +200,23 @@ if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
       LAZYDOCKER_MODE="skip"
     fi
   fi
+
+  if [[ "$DASHBOARD" == "glance" ]]; then
+    GLANCE_WEATHER_LOCATION="$(prompt_with_default "Glance Weather widget location" "$GLANCE_WEATHER_LOCATION")"
+    if [[ " ${selected_apps[*]:-} " == *" jellyfin "* ]]; then
+      if prompt_yes_no "Add Jellyfin API key now for Glance Last Played / Most Viewed videos?" "N"; then
+        read -r -s -p "Enter Jellyfin API key: " JELLYFIN_API_KEY
+        echo >&2
+      fi
+    fi
+    if [[ " ${selected_apps[*]:-} " == *" navidrome "* ]]; then
+      if prompt_yes_no "Add Navidrome login now for Glance Last Played music widget?" "N"; then
+        NAVIDROME_USER="$(prompt_with_default "Navidrome username" "${NAVIDROME_USER:-admin}")"
+        read -r -s -p "Enter Navidrome password: " NAVIDROME_PASS
+        echo >&2
+      fi
+    fi
+  fi
 fi
 
 validate_uint "$PUID" || { echo "Invalid PUID: $PUID" >&2; exit 1; }
@@ -209,6 +238,9 @@ read_existing_env_var() {
 [[ -z "$HOMARR_ENCRYPTION_KEY" ]] && HOMARR_ENCRYPTION_KEY="$(read_existing_env_var HOMARR_ENCRYPTION_KEY)"
 [[ -z "$PIHOLE_PASSWORD" ]] && PIHOLE_PASSWORD="$(read_existing_env_var PIHOLE_PASSWORD)"
 [[ -z "$RCLONE_PASS" ]] && RCLONE_PASS="$(read_existing_env_var RCLONE_PASS)"
+[[ -z "$JELLYFIN_API_KEY" ]] && JELLYFIN_API_KEY="$(read_existing_env_var JELLYFIN_API_KEY)"
+[[ -z "$NAVIDROME_USER" ]] && NAVIDROME_USER="$(read_existing_env_var NAVIDROME_USER)"
+[[ -z "$NAVIDROME_PASS" ]] && NAVIDROME_PASS="$(read_existing_env_var NAVIDROME_PASS)"
 
 contains_item() {
   local needle="$1"
@@ -340,6 +372,10 @@ upsert_env_var "$ENV_FILE" "USE_CADDY" "$USE_CADDY"
 upsert_env_var "$ENV_FILE" "DASHBOARD_BIND_IP" "0.0.0.0"
 upsert_env_var "$ENV_FILE" "SERVICE_BIND_IP" "$SERVICE_BIND_IP"
 upsert_env_var "$ENV_FILE" "GLANCE_PORT" "$GLANCE_PORT"
+upsert_env_var "$ENV_FILE" "GLANCE_WEATHER_LOCATION" "$GLANCE_WEATHER_LOCATION"
+upsert_env_var "$ENV_FILE" "JELLYFIN_API_KEY" "$JELLYFIN_API_KEY"
+upsert_env_var "$ENV_FILE" "NAVIDROME_USER" "$NAVIDROME_USER"
+upsert_env_var "$ENV_FILE" "NAVIDROME_PASS" "$NAVIDROME_PASS"
 upsert_env_var "$ENV_FILE" "HOMARR_PORT" "$HOMARR_PORT"
 upsert_env_var "$ENV_FILE" "HOMARR_ENCRYPTION_KEY" "$HOMARR_ENCRYPTION_KEY"
 upsert_env_var "$ENV_FILE" "HOMER_PORT" "$HOMER_PORT"

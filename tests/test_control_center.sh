@@ -32,8 +32,12 @@ assert_contains "${WORK_DIR}/generated/Caddyfile" 'admin 127.0.0.1:2019'
 assert_contains "${WORK_DIR}/generated/Caddyfile" 'reverse_proxy glance:8080'
 assert_contains "${WORK_DIR}/generated/Caddyfile" 'reverse_proxy rclone:5572'
 assert_contains "${WORK_DIR}/generated/Caddyfile" 'handle /admin*'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Hot News'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: calendar'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: weather'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: server-stats'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: local'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Videos (Jellyfin - Last Played & Most Viewed)'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'Rclone Cloud Disks'
 assert_contains "${WORK_DIR}/data/pihole/etc-dnsmasq.d/02-homelab-dns.conf" 'address=/.myhome.arpa/10.0.0.10'
 assert_contains "${WORK_DIR}/generated/hosts.snippet" '10.0.0.10 home.myhome.arpa pihole.myhome.arpa jellyfin.myhome.arpa cloud.myhome.arpa'
@@ -41,7 +45,24 @@ assert_contains "${WORK_DIR}/generated/hosts.snippet" '10.0.0.10 home.myhome.arp
 saved_rclone_pass="$(grep '^RCLONE_PASS=' "${WORK_DIR}/.env" || true)"
 [[ -n "$saved_rclone_pass" ]] || { echo "ASSERTION FAILED: RCLONE_PASS missing" >&2; exit 1; }
 
-echo "2) Testing Caddy + Tailscale DNS linking in Caddyfile..."
+echo "2) Testing Glance live Jellyfin (Last Played + Most Viewed) & Navidrome widgets..."
+(
+  cd "$WORK_DIR"
+  ./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker \
+    --dashboard glance --apps caddy,jellyfin,navidrome \
+    --host-ip 10.0.0.10 --domain myhome.arpa \
+    --weather-location "Bengaluru, India" \
+    --jellyfin-api-key "jf_test_key" \
+    --navidrome-user "musicuser" --navidrome-pass "musicpass"
+)
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'DatePlayed'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'PlayCount'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'getAlbumList2.view'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'getNowPlaying.view'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" '${JELLYFIN_API_KEY}'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" '${NAVIDROME_USER}'
+
+echo "3) Testing Caddy + Tailscale DNS linking in Caddyfile..."
 (
   cd "$WORK_DIR"
   sed -i 's/^TAILSCALE_DNS=.*/TAILSCALE_DNS="homelab.tailnet-abc.ts.net"/' .env
@@ -49,25 +70,27 @@ echo "2) Testing Caddy + Tailscale DNS linking in Caddyfile..."
 )
 assert_contains "${WORK_DIR}/generated/Caddyfile" 'http://homelab.tailnet-abc.ts.net, :80 {'
 
-echo "3) Testing secret preservation on re-run..."
+echo "4) Testing secret preservation on re-run..."
 (
   cd "$WORK_DIR"
   ./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker \
     --dashboard homarr --apps rclone --host-ip 10.0.0.10
 )
 assert_contains "${WORK_DIR}/.env" "$saved_rclone_pass"
+assert_contains "${WORK_DIR}/.env" 'JELLYFIN_API_KEY="jf_test_key"'
 assert_contains "${WORK_DIR}/.env" 'COMPOSE_PROFILES="homarr,rclone"'
 
-echo "4) Testing empty-apps edge case (dashboard=glance, apps='')..."
+echo "5) Testing empty-apps edge case (dashboard=glance, apps='')..."
 (
   cd "$WORK_DIR"
   ./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker \
     --dashboard glance --apps "" --host-ip 10.0.0.10
 )
 assert_contains "${WORK_DIR}/.env" 'COMPOSE_PROFILES="glance"'
-assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: bookmarks'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Hot News'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Last Played Music (Navidrome)'
 
-echo "5) Testing strict single-service selection (dashboard=none, apps=navidrome)..."
+echo "6) Testing strict single-service selection (dashboard=none, apps=navidrome)..."
 (
   cd "$WORK_DIR"
   ./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker \
@@ -77,13 +100,13 @@ assert_contains "${WORK_DIR}/.env" 'COMPOSE_PROFILES="navidrome"'
 assert_contains "${WORK_DIR}/.env" 'USE_CADDY="0"'
 assert_contains "${WORK_DIR}/.env" 'SERVICE_BIND_IP="0.0.0.0"'
 
-echo "6) Testing unknown service rejection..."
+echo "7) Testing unknown service rejection..."
 if (cd "$WORK_DIR" && ./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker --apps invalid_svc >/dev/null 2>&1); then
   echo "ASSERTION FAILED: unknown service should fail" >&2
   exit 1
 fi
 
-echo "7) Testing stop.sh and uninstall.sh dry-run..."
+echo "8) Testing stop.sh and uninstall.sh dry-run..."
 (cd "$WORK_DIR" && ./stop.sh --dry-run --all >/dev/null)
 (cd "$WORK_DIR" && ./uninstall.sh --dry-run --all >/dev/null)
 
