@@ -458,6 +458,47 @@ print_service_qr_codes() {
   )
 }
 
+print_important_summary() {
+  local env_file="$1"
+  [[ -f "$env_file" ]] || return 0
+  (
+    set -a
+    # shellcheck disable=SC1090
+    source "$env_file"
+    set +a
+
+    local bold="" cyan="" yellow="" green="" reset=""
+    if [[ -t 1 ]]; then
+      bold=$'\033[1m'
+      cyan=$'\033[36m'
+      yellow=$'\033[33m'
+      green=$'\033[32m'
+      reset=$'\033[0m'
+    fi
+
+    echo ""
+    echo "${bold}${cyan}=== Important Credentials & Config Glimpse ===${reset}"
+    echo "  Config File  : ${env_file}"
+    echo "  Profiles     : ${COMPOSE_PROFILES:-none}"
+    echo "  URL Mode     : ${URL_MODE:-direct} (Bind: ${SERVICE_BIND_IP:-0.0.0.0}) | Domain: ${HOMELAB_DOMAIN:-home.arpa}"
+    echo "  Host IP      : ${HOST_IP:-127.0.0.1} | Tailscale: ${TAILSCALE_DNS:-disabled}"
+    echo "  Weather      : ${GLANCE_WEATHER_LABEL:-${GLANCE_WEATHER_LOCATION:-unset}} (${GLANCE_WEATHER_UNITS:-metric}, ${GLANCE_HOUR_FORMAT:-24h}, ${GLANCE_FIRST_DAY:-monday})"
+    if [[ ",${COMPOSE_PROFILES:-}," == *",pihole,"* ]]; then
+      echo "  Pi-hole DNS  : ${PIHOLE_DNS_BIND_IP:-0.0.0.0}:${PIHOLE_DNS_PORT:-53}"
+      echo "  ${bold}${yellow}Pi-hole Web  :${reset} ${green}pass=${PIHOLE_PASSWORD:-unset}${reset}"
+    fi
+    if [[ ",${COMPOSE_PROFILES:-}," == *",jellyfin,"* ]]; then
+      echo "  ${bold}${yellow}Jellyfin     :${reset} ${green}user=${JELLYFIN_USER:-admin}  pass=${JELLYFIN_PASS:-[existing]}  api_key=${JELLYFIN_API_KEY:-[unset]}${reset}"
+    fi
+    if [[ ",${COMPOSE_PROFILES:-}," == *",navidrome,"* ]]; then
+      echo "  ${bold}${yellow}Navidrome    :${reset} ${green}user=${NAVIDROME_USER:-[existing]}  pass=${NAVIDROME_PASS:-[existing]}${reset}"
+    fi
+    if [[ ",${COMPOSE_PROFILES:-}," == *",rclone,"* ]]; then
+      echo "  ${bold}${yellow}Rclone WebUI :${reset} ${green}user=${RCLONE_USER:-admin}  pass=${RCLONE_PASS:-unset}${reset}  (dir: ${CLOUD_DATA_DIR:-./data/cloud})"
+    fi
+  )
+}
+
 configure_tailscale_serve() {
   local use_caddy="${1:-0}"
   local caddy_port="${2:-80}"

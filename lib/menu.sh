@@ -363,6 +363,7 @@ export_state_to_json() {
   MHS_PGID="$PGID" \
   MHS_TAILSCALE_MODE="$TAILSCALE_MODE" \
   MHS_TAILSCALE_SERVE_MODE="$TAILSCALE_SERVE_MODE" \
+  MHS_TAILSCALE_SERVE_ENABLED="$TAILSCALE_SERVE_ENABLED" \
   MHS_TAILSCALE_AUTHKEY="$TAILSCALE_AUTHKEY" \
   MHS_TAILSCALE_USE_QR="$TAILSCALE_USE_QR" \
   MHS_TAILSCALE_SSH="$TAILSCALE_SSH" \
@@ -385,6 +386,7 @@ export_state_to_json() {
   MHS_HOMARR_PORT="$HOMARR_PORT" \
   MHS_HOMER_PORT="$HOMER_PORT" \
   MHS_PIHOLE_PORT="$PIHOLE_PORT" \
+  MHS_PIHOLE_DNS_BIND_IP="$PIHOLE_DNS_BIND_IP" \
   MHS_PIHOLE_DNS_PORT="$PIHOLE_DNS_PORT" \
   MHS_PIHOLE_PASSWORD="$PIHOLE_PASSWORD" \
   MHS_JELLYFIN_PORT="$JELLYFIN_PORT" \
@@ -441,6 +443,9 @@ run_curses_split_tui() {
 
   case "${_ACTION:-quit}" in
     done)
+      if command -v print_important_summary >/dev/null 2>&1 && [[ -f "${ROOT_DIR}/.env" ]]; then
+        print_important_summary "${ROOT_DIR}/.env"
+      fi
       exit 0
       ;;
     install)

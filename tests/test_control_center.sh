@@ -149,6 +149,10 @@ EOF
   assert_contains "${WORK_DIR}/qr.txt" 'Symfonium / Navidrome'
   assert_not_contains "${WORK_DIR}/qr.txt" '--- Navidrome Music Login ---'
   assert_not_contains "${WORK_DIR}/qr.txt" '--- Jellyfin Login'
+  bash -c 'source "$1/lib/common.sh" && print_important_summary "$1/.env"' _ "${WORK_DIR}" > "${WORK_DIR}/summary.txt"
+  assert_contains "${WORK_DIR}/summary.txt" 'Important Credentials & Config Glimpse'
+  assert_contains "${WORK_DIR}/summary.txt" 'Pi-hole Web'
+  assert_contains "${WORK_DIR}/summary.txt" 'Navidrome'
 )
 
 echo "5) Testing Caddy + Tailscale DNS linking in Caddyfile..."

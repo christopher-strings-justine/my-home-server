@@ -146,6 +146,7 @@ LEFT_SECTIONS = [
     ("qr_codes", "Phone & Hub QR"),
     ("action_install", "Install & Start"),
     ("glance_widgets", "Glance Setup (Last)"),
+    ("summary", "Summary & Logins"),
     ("action_dry", "Dry-run (.env)"),
     ("action_quit", "Quit"),
 ]
@@ -1020,13 +1021,227 @@ def build_right_items(sec_id: str, state: dict[str, Any]) -> list[tuple[str, str
             ("info", f"    URL Mode: {state.get('URL_MODE', 'direct')} | Host IP: {state['HOST_IP']}"),
             ("info", f"    Dashboard: {state.get('_DASH_URL', '')} | Jellyfin: {state.get('_JELLYFIN_URL', '')}"),
             ("info", f"    Symfonium/Navidrome: {state.get('_NAVIDROME_URL', '')}"),
-            ("info", "    Runs inside TUI; you can return to TUI afterward or exit."),
+            ("info", "    Runs completely inside TUI + shows highlighted logins & config summary."),
+        ]
+    if sec_id == "summary":
+        return [
+            ("act_summary", "==> Open Highlighted Credentials, Config Glimpse & Phone QR Viewer"),
+            ("info", f"    Dashboard: {state['DASHBOARD']} -> {state.get('_DASH_URL', '')}"),
+            ("info", f"    Services : {state.get('APPS_LIST') or 'none'} | Mode: {state.get('URL_MODE', 'direct')}"),
+            ("info", f"    Jellyfin : user={state.get('JELLYFIN_USER') or 'admin'} | key={'set' if state.get('JELLYFIN_API_KEY') else 'auto'}"),
+            ("info", f"    Navidrome: user={state.get('NAVIDROME_USER') or 'auto'} | pass={'set' if state.get('NAVIDROME_PASS') else 'auto'}"),
+            ("info", f"    Rclone   : user={state.get('RCLONE_USER') or 'admin'} | pass={'set' if state.get('RCLONE_PASS') else 'auto'}"),
         ]
     if sec_id == "action_dry":
         return [
             ("do_dry", "==> Generate .env & configs only (SKIP_UP=1)"),
         ]
     return [("do_quit", "==> Exit installer without modifying anything")]
+
+
+def build_summary_rows(state: dict[str, Any], include_qr: bool = True) -> list[tuple[str, str]]:
+    """Build highlighted credentials, important config glimpse, and URLs/QR for TUI summary."""
+    svcs = parse_csv(state.get("APPS_LIST", ""))
+    rows: list[tuple[str, str]] = []
+
+    rows.append(("header", "=== HIGHLIGHTED LOGINS & PASSWORDS ==="))
+    if "jellyfin" in svcs:
+        ju = state.get("JELLYFIN_USER") or "admin"
+        jp = state.get("JELLYFIN_PASS") or "[existing / set in Jellyfin web]"
+        jk = state.get("JELLYFIN_API_KEY") or "[pending wizard/auto-capture]"
+        rows.append(("cred", f"  Jellyfin Login   : User = {ju}  |  Pass = {jp}"))
+        rows.append(("cred", f"  Jellyfin API Key : {jk}"))
+    if "navidrome" in svcs:
+        nu = state.get("NAVIDROME_USER") or "[auto on install]"
+        np = state.get("NAVIDROME_PASS") or "[auto on install]"
+        rows.append(("cred", f"  Navidrome/Symph. : User = {nu}  |  Pass = {np}"))
+    if "pihole" in svcs:
+        pp = state.get("PIHOLE_PASSWORD") or "[auto on install]"
+        rows.append(("cred", f"  Pi-hole Web      : Pass = {pp}"))
+    if "rclone" in svcs:
+        ru = state.get("RCLONE_USER") or "admin"
+        rp = state.get("RCLONE_PASS") or "[auto on install]"
+        rows.append(("cred", f"  Rclone WebUI     : User = {ru}  |  Pass = {rp}"))
+    if not any(x in svcs for x in ("jellyfin", "navidrome", "pihole", "rclone")):
+        rows.append(("norm", "  (No password-protected services selected)"))
+
+    rows.append(("norm", ""))
+    rows.append(("header", "=== GLIMPSE OF CONFIG (ALL IMPORTANT SETTINGS) ==="))
+    rows.append(("norm", f"  Dashboard        : {state.get('DASHBOARD', 'glance')} -> {state.get('_DASH_URL', '')}"))
+    rows.append(("norm", f"  Active Services  : {state.get('APPS_LIST') or 'none'}"))
+    rows.append(("norm", f"  URL Mode & Bind  : {state.get('URL_MODE', 'direct')} (SERVICE_BIND_IP={state.get('SERVICE_BIND_IP', '0.0.0.0')})"))
+    rows.append(("norm", f"  Host IP / Domain : {state.get('HOST_IP', '127.0.0.1')} | Domain={state.get('HOMELAB_DOMAIN', 'home.arpa')}"))
+    if state.get("TAILSCALE_DNS") or state.get("TAILSCALE_MODE") == "enable":
+        rows.append(("norm", f"  Tailscale VPN    : {state.get('TAILSCALE_MODE')} | DNS={state.get('TAILSCALE_DNS') or 'pending'} | Serve={state.get('TAILSCALE_SERVE_ENABLED', '0')}"))
+    if "pihole" in svcs:
+        rows.append(("norm", f"  Pi-hole DNS Bind : {state.get('PIHOLE_DNS_BIND_IP', '0.0.0.0')}:{state.get('PIHOLE_DNS_PORT', '53')}"))
+    rows.append(("norm", f"  Glance Location  : {state.get('GLANCE_WEATHER_LABEL') or state.get('GLANCE_WEATHER_LOCATION')} ({state.get('GLANCE_WEATHER_UNITS')}, {state.get('GLANCE_HOUR_FORMAT')}, {state.get('GLANCE_FIRST_DAY')})"))
+    rows.append(("norm", f"  Media / Cloud    : Media={state.get('JELLYFIN_MEDIA_DIR')} | Music={state.get('NAVIDROME_MUSIC_DIR')} | Cloud={state.get('CLOUD_DATA_DIR')}"))
+
+    rows.append(("norm", ""))
+    rows.append(("header", "=== REACHABLE ENDPOINTS & PHONE HUB QR ==="))
+    if state.get("_DASH_URL") and state.get("_DASH_URL") != "(none)":
+        rows.append(("url", f"  Dashboard (Hub)       : {state.get('_DASH_URL')}"))
+    if "jellyfin" in svcs:
+        rows.append(("url", f"  Jellyfin Media        : {state.get('_JELLYFIN_URL')}"))
+    if "navidrome" in svcs:
+        rows.append(("url", f"  Symfonium / Navidrome : {state.get('_NAVIDROME_URL')}"))
+    if "pihole" in svcs:
+        rows.append(("url", f"  Pi-hole Admin         : {state.get('_PIHOLE_URL')}"))
+    if "rclone" in svcs:
+        rows.append(("url", f"  Rclone Cloud WebUI    : {state.get('_RCLONE_URL')}"))
+    if "scrutiny" in svcs:
+        rows.append(("url", f"  Scrutiny SMART        : {state.get('_SCRUTINY_URL')}"))
+
+    if include_qr and state.get("QR_LOGIN_ENABLED", "1") == "1":
+        dash_url = state.get("_DASH_URL", "")
+        if dash_url and dash_url != "(none)" and shutil.which("qrencode"):
+            res = subprocess.run(["qrencode", "-t", "UTF8", "-m", "1", dash_url], capture_output=True, text=True, check=False)
+            if res.returncode == 0 and res.stdout:
+                rows.append(("norm", ""))
+                rows.append(("header", f"  Phone Connect QR ({dash_url}):"))
+                for qline in res.stdout.splitlines():
+                    rows.append(("qr", f"  {qline}"))
+    return rows
+
+
+def show_final_summary_tui(stdscr: Any, state: dict[str, Any], header_title: str = "Setup Complete - Logins, Config & QR") -> str:
+    """Scrollable highlighted summary screen inside curses. Returns 'r' (menu) or 'q' (exit)."""
+    rows = build_summary_rows(state, include_qr=True)
+    scroll = 0
+    while True:
+        max_y, max_x = stdscr.getmaxyx()
+        w = max(50, max_x - 2)
+        h = max(12, max_y - 2)
+        win = curses.newwin(h, w, 1, 1)
+        win.keypad(True)
+        win.erase()
+        win.box()
+        win.addnstr(0, 2, f" {header_title} ", w - 4, curses.A_BOLD | (curses.color_pair(3) if curses.has_colors() else 0))
+
+        view_h = max(4, h - 3)
+        max_scroll = max(0, len(rows) - view_h)
+        scroll = min(max(0, scroll), max_scroll)
+
+        for idx in range(view_h):
+            pos = scroll + idx
+            if pos >= len(rows):
+                break
+            tag, text = rows[pos]
+            attr = curses.A_NORMAL
+            if tag == "header":
+                attr = curses.A_BOLD | (curses.color_pair(1) if curses.has_colors() else 0)
+            elif tag == "cred":
+                attr = curses.A_BOLD | (curses.color_pair(4) if curses.has_colors() else curses.A_REVERSE)
+            elif tag == "url":
+                attr = curses.color_pair(3) if curses.has_colors() else curses.A_BOLD
+            win.addnstr(1 + idx, 1, text, w - 3, attr)
+
+        win.addnstr(h - 1, 2, f" Up/Down/PgUp/PgDn: Scroll ({scroll + 1}/{max(1, len(rows))}) | r/Enter/Esc: Return to TUI | q: Finish & Exit ", w - 4, curses.A_DIM)
+        win.refresh()
+
+        ch = win.get_wch()
+        if ch in ("q", "Q"):
+            return "q"
+        if ch in ("r", "R", "\n", "\r", curses.KEY_ENTER, "\x1b"):
+            return "r"
+        if ch in (curses.KEY_UP, "k"):
+            scroll = max(0, scroll - 1)
+        elif ch in (curses.KEY_DOWN, "j"):
+            scroll = min(max_scroll, scroll + 1)
+        elif ch == curses.KEY_PPAGE:
+            scroll = max(0, scroll - view_h)
+        elif ch == curses.KEY_NPAGE:
+            scroll = min(max_scroll, scroll + view_h)
+
+
+def install_tui_modal(stdscr: Any, state_file: str, state: dict[str, Any], install_script: str, action: str = "install") -> str:
+    """Execute install or glance-refresh completely inside curses, then display highlighted summary."""
+    # Cache sudo credentials inside TUI before spawning background install thread
+    if os.geteuid() != 0 and subprocess.run(["sudo", "-n", "true"], capture_output=True, check=False).returncode != 0:
+        pw = modal_input(stdscr, "Enter sudo password for Docker / system setup", "", secret=True)
+        if pw is None:
+            return "r"
+        chk = subprocess.run(["sudo", "-S", "-v"], input=pw + "\n", text=True, capture_output=True, check=False)
+        if chk.returncode != 0:
+            show_popup_box(stdscr, "Sudo Failed", ["Invalid sudo password."])
+            return "r"
+
+    with open(state_file, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2)
+
+    proc = subprocess.Popen(
+        ["bash", install_script, "--internal-action", action, "--state-file", state_file],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    q_lines: queue.Queue[str] = queue.Queue()
+
+    def _inst_reader() -> None:
+        assert proc.stdout is not None
+        for raw in proc.stdout:
+            clean = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", raw.rstrip("\n\r"))
+            if clean:
+                q_lines.put(clean)
+        q_lines.put("__EOF__")
+
+    threading.Thread(target=_inst_reader, daemon=True).start()
+
+    logs: list[str] = [f"Starting '{action}' pipeline inside TUI..."]
+    spinner = ["|", "/", "-", "\\"]
+    tick = 0
+    start_ts = time.monotonic()
+
+    max_y, max_x = stdscr.getmaxyx()
+    w = max(56, max_x - 4)
+    h = max(14, max_y - 4)
+    win = curses.newwin(h, w, 2, 2)
+    win.keypad(True)
+    win.nodelay(True)
+
+    try:
+        while True:
+            done_eof = False
+            while True:
+                try:
+                    ln = q_lines.get_nowait()
+                except queue.Empty:
+                    break
+                if ln == "__EOF__":
+                    done_eof = True
+                    break
+                logs.append(ln)
+
+            elapsed = int(time.monotonic() - start_ts)
+            spin_ch = spinner[tick % len(spinner)]
+            tick += 1
+            win.erase()
+            win.box()
+            win.addnstr(1, 2, f"[{spin_ch}] Running '{action}' ({elapsed}s) - Services & Auto-API Capture", w - 4, curses.A_BOLD | (curses.color_pair(1) if curses.has_colors() else 0))
+            body_h = max(4, h - 5)
+            for i, ln in enumerate(logs[-body_h:]):
+                win.addnstr(3 + i, 2, ln, w - 4)
+            win.addnstr(h - 2, 2, f"[{spin_ch}] Installing & configuring... please wait", w - 4, curses.A_DIM)
+            win.refresh()
+
+            if done_eof and proc.poll() is not None:
+                break
+            time.sleep(0.15)
+    finally:
+        win.nodelay(False)
+
+    if proc.returncode != 0:
+        show_popup_box(stdscr, f"'{action}' Failed (exit {proc.returncode})", logs[-14:])
+        return "r"
+
+    with open(state_file, "r", encoding="utf-8") as f:
+        updated = json.load(f)
+    state.clear()
+    state.update(updated)
+    recompute_dependents(state)
+    return show_final_summary_tui(stdscr, state, "Setup Complete - Highlighted Logins, Config Glimpse & QR")
 
 
 def run_tui(stdscr: Any, state: dict[str, Any], state_file: str, install_script: str) -> dict[str, Any]:
@@ -1037,6 +1252,7 @@ def run_tui(stdscr: Any, state: dict[str, Any], state_file: str, install_script:
         curses.init_pair(1, curses.COLOR_CYAN, -1)
         curses.init_pair(2, curses.COLOR_MAGENTA, -1)
         curses.init_pair(3, curses.COLOR_GREEN, -1)
+        curses.init_pair(4, curses.COLOR_YELLOW, -1)
     stdscr.keypad(True)
     recompute_dependents(state)
 
@@ -1101,11 +1317,15 @@ def run_tui(stdscr: Any, state: dict[str, Any], state_file: str, install_script:
             elif ch in ("\n", "\r", curses.KEY_ENTER):
                 if sec_id == "action_install":
                     if install_script:
-                        if run_in_tui_shell(stdscr, state_file, state, install_script, "install") == "q":
+                        if install_tui_modal(stdscr, state_file, state, install_script, "install") == "q":
                             state["_ACTION"] = "done"
                             return state
                     else:
                         state["_ACTION"] = "install"
+                        return state
+                elif sec_id == "summary":
+                    if show_final_summary_tui(stdscr, state, "Config Glimpse, Logins & QR") == "q":
+                        state["_ACTION"] = "done"
                         return state
                 elif sec_id == "action_dry":
                     state["_ACTION"] = "dry"
@@ -1283,7 +1503,13 @@ def run_tui(stdscr: Any, state: dict[str, Any], state_file: str, install_script:
                 elif act == "act_qr":
                     qr_tui_modal(stdscr, state)
                 elif act == "act_glance_refresh" and install_script:
-                    run_in_tui_shell(stdscr, state_file, state, install_script, "glance-refresh")
+                    if install_tui_modal(stdscr, state_file, state, install_script, "glance-refresh") == "q":
+                        state["_ACTION"] = "done"
+                        return state
+                elif act == "act_summary":
+                    if show_final_summary_tui(stdscr, state, "Config Glimpse, Logins & QR") == "q":
+                        state["_ACTION"] = "done"
+                        return state
                 elif act == "ld_toggle":
                     state["LAZYDOCKER_MODE"] = "skip" if state["LAZYDOCKER_MODE"] == "enable" else "enable"
                 elif act == "cred_pihole":
@@ -1310,7 +1536,7 @@ def run_tui(stdscr: Any, state: dict[str, Any], state_file: str, install_script:
                     state["QR_LOGIN_ENABLED"] = "0" if state["QR_LOGIN_ENABLED"] == "1" else "1"
                 elif act == "do_install":
                     if install_script:
-                        if run_in_tui_shell(stdscr, state_file, state, install_script, "install") == "q":
+                        if install_tui_modal(stdscr, state_file, state, install_script, "install") == "q":
                             state["_ACTION"] = "done"
                             return state
                     else:
@@ -1356,6 +1582,9 @@ def main() -> int:
         assert any(k == "gw_cal" for k, _ in items)
         sec_ids = [s[0] for s in LEFT_SECTIONS]
         assert sec_ids.index("glance_widgets") > sec_ids.index("action_install")
+        srows = build_summary_rows(state, include_qr=False)
+        assert any(tag == "cred" and "Navidrome" in txt for tag, txt in srows)
+        assert any("GLIMPSE OF CONFIG" in txt for _, txt in srows)
         import tempfile
         with tempfile.TemporaryDirectory() as td:
             save_rclone_remote_ini(td, "drive", "drive", '{"access_token":"tok"}')

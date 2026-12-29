@@ -535,7 +535,7 @@ execute_install_pipeline() {
     [[ "$DASHBOARD" == "homarr" ]] && dash_port="$HOMARR_PORT"
     [[ "$DASHBOARD" == "homer" ]] && dash_port="$HOMER_PORT"
 
-    if [[ "$TAILSCALE_SERVE_MODE" == "enable" ]] || { [[ "$TAILSCALE_SERVE_MODE" == "prompt" && "$NON_INTERACTIVE" -eq 0 && "$in_tui" -eq 0 ]] && prompt_yes_no "Link Tailscale HTTPS (tailscale serve) to Caddy and selected services?" "Y"; }; then
+    if [[ "$TAILSCALE_SERVE_MODE" == "enable" ]] || [[ "$TAILSCALE_SERVE_MODE" == "prompt" && "$in_tui" -eq 1 ]] || { [[ "$TAILSCALE_SERVE_MODE" == "prompt" && "$NON_INTERACTIVE" -eq 0 && "$in_tui" -eq 0 ]] && prompt_yes_no "Link Tailscale HTTPS (tailscale serve) to Caddy and selected services?" "Y"; }; then
       configure_tailscale_serve "$USE_CADDY" "$CADDY_HTTP_PORT" "$dash_port" "$COMPOSE_PROFILES" "$PIHOLE_PORT" "$JELLYFIN_PORT" "$NAVIDROME_PORT" "$SCRUTINY_PORT" "$RCLONE_PORT"
       TAILSCALE_SERVE_ENABLED=1
       upsert_env_var "$ENV_FILE" "TAILSCALE_SERVE_ENABLED" "1"
@@ -551,7 +551,9 @@ execute_install_pipeline() {
     if [[ "$DASHBOARD" == "glance" ]]; then
       echo ""
       echo "=== Final Step: Configuring Glance Dashboard ==="
-      configure_glance_apis_and_restart "$NON_INTERACTIVE"
+      local api_non_int="$NON_INTERACTIVE"
+      [[ "$in_tui" -eq 1 ]] && api_non_int=1
+      configure_glance_apis_and_restart "$api_non_int"
     fi
     "${ROOT_DIR}/scripts/generate-configs.sh" "$ENV_FILE"
     "${DOCKER_COMPOSE_CMD[@]}" "${COMPOSE_ARGS[@]}" up -d --remove-orphans "$DASHBOARD"
@@ -579,9 +581,14 @@ execute_install_pipeline() {
   if [[ ",${COMPOSE_PROFILES}," == *",pihole,"* && "$HOMELAB_DOMAIN" != "localhost" ]]; then
     echo "Pi-hole DNS:      ${PIHOLE_DNS_BIND_IP}:${PIHOLE_DNS_PORT} (wildcard *.${HOMELAB_DOMAIN} -> ${HOST_IP})"
   fi
-  if [[ "$QR_LOGIN_ENABLED" -eq 1 ]]; then
+  if [[ "$in_tui" -eq 0 ]]; then
+    print_important_summary "$ENV_FILE"
+    if [[ "$QR_LOGIN_ENABLED" -eq 1 ]]; then
+      ensure_qrencode
+      print_service_qr_codes "$ENV_FILE"
+    fi
+  else
     ensure_qrencode
-    print_service_qr_codes "$ENV_FILE"
   fi
   echo "Note: Unrelated Docker containers outside my-home-server were left untouched."
 }
