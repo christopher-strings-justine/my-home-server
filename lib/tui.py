@@ -690,6 +690,36 @@ def save_rclone_remote_ini(cfg_dir: str, rname: str, rtype: str, token_json: str
         pass
 
 
+def modal_choice(stdscr: Any, title: str, subtitle: str, options: list[tuple[str, str]]) -> str | None:
+    """Centered modal selector returning the chosen option key or None on cancel."""
+    max_y, max_x = stdscr.getmaxyx()
+    w = min(max(58, max_x - 8), 84)
+    h = len(options) + 6
+    win = curses.newwin(h, w, max(1, (max_y - h) // 2), max(2, (max_x - w) // 2))
+    win.keypad(True)
+    idx = 0
+
+    while True:
+        win.erase()
+        win.box()
+        win.addnstr(1, 2, title, w - 4, curses.A_BOLD)
+        win.addnstr(2, 2, subtitle, w - 4, curses.A_DIM)
+        for i, (_, label) in enumerate(options):
+            attr = curses.A_REVERSE if i == idx else curses.A_NORMAL
+            win.addnstr(4 + i, 2, f" {label}".ljust(w - 4), w - 4, attr)
+        win.refresh()
+
+        ch = win.get_wch()
+        if ch in ("\x1b", "q", "Q", curses.KEY_LEFT):
+            return None
+        if ch in (curses.KEY_UP, "k"):
+            idx = (idx - 1) % len(options)
+        elif ch in (curses.KEY_DOWN, "j"):
+            idx = (idx + 1) % len(options)
+        elif ch in ("\n", "\r", curses.KEY_ENTER):
+            return options[idx][0]
+
+
 def rclone_tui_connect(stdscr: Any, state_file: str, state: dict[str, Any], install_script: str) -> None:
     """In-TUI Cloud Provider picker + host-network OAuth so 127.0.0.1:53682 works in browser."""
     providers = [
@@ -704,53 +734,63 @@ def rclone_tui_connect(stdscr: Any, state_file: str, state: dict[str, Any], inst
     ]
 
     max_y, max_x = stdscr.getmaxyx()
-    w = min(max(58, max_x - 8), 84)
-    h = len(providers) + 6
-    win = curses.newwin(h, w, max(1, (max_y - h) // 2), max(2, (max_x - w) // 2))
-    win.keypad(True)
-    idx = 0
-    picked_type = ""
-
-    while True:
-        win.erase()
-        win.box()
-        win.addnstr(1, 2, "Rclone Cloud Storage Setup (--network host OAuth)", w - 4, curses.A_BOLD)
-        win.addnstr(2, 2, "Select provider (Enter to connect, Esc/q/Left to cancel):", w - 4, curses.A_DIM)
-        for i, (_, label) in enumerate(providers):
-            attr = curses.A_REVERSE if i == idx else curses.A_NORMAL
-            win.addnstr(4 + i, 2, f" {label}".ljust(w - 4), w - 4, attr)
-        win.refresh()
-
-        ch = win.get_wch()
-        if ch in ("\x1b", "q", "Q", curses.KEY_LEFT):
-            return
-        if ch in (curses.KEY_UP, "k"):
-            idx = (idx - 1) % len(providers)
-        elif ch in (curses.KEY_DOWN, "j"):
-            idx = (idx + 1) % len(providers)
-        elif ch in ("\n", "\r", curses.KEY_ENTER):
-            picked_type = providers[idx][0]
-            break
+    picked_type = modal_choice(
+        stdscr,
+        "Rclone Cloud Storage Setup (--network host OAuth)",
+        "Select provider (Enter to connect, Esc/q/Left to cancel):",
+        providers,
+    )
+    if not picked_type:
+        return
 
     if picked_type in ("iclouddrive", "s3", "custom"):
         if install_script:
             run_in_tui_shell(stdscr, state_file, state, install_script, "rclone")
         return
 
-    rname = modal_input(stdscr, f"Remote name for {picked_type}", picked_type)
+    rname = modal_input(stdscr, f"Remote name for {picked_type} (any label, e.g. {picked_type})", picked_type)
     if rname is None or not rname.strip():
         return
     rname = rname.strip().rstrip(":")
 
-    cid = modal_input(stdscr, "OAuth Client ID (leave empty for default)", "")
-    if cid is None:
+    oauth_mode = modal_choice(
+        stdscr,
+        f"OAuth Credentials for '{rname}' ({picked_type})",
+        "Built-in Rclone OAuth needs no API keys. Custom is optional:",
+        [
+            ("builtin", "Use built-in Rclone OAuth (Recommended - zero setup)"),
+            ("custom", "Enter custom OAuth Client ID & Secret (advanced)"),
+        ],
+    )
+    if oauth_mode is None:
         return
+
+    cid = ""
     csec = ""
-    if cid.strip():
-        csec_in = modal_input(stdscr, "OAuth Client Secret (leave empty if none)", "", secret=True)
-        if csec_in is None:
+    if oauth_mode == "custom":
+        cid_in = modal_input(stdscr, "Custom OAuth Client ID (e.g. ...apps.googleusercontent.com)", "")
+        if cid_in is None:
             return
-        csec = csec_in.strip()
+        cid = cid_in.strip()
+        if cid and picked_type == "drive" and not cid.endswith(".apps.googleusercontent.com"):
+            show_popup_box(
+                stdscr,
+                "Invalid Google Drive OAuth Client ID",
+                [
+                    f"Entered Client ID '{cid}' is not a Google OAuth Client ID.",
+                    "Google Drive Client IDs end with '.apps.googleusercontent.com'.",
+                    "(Entering a username/name causes Google Error 401: invalid_client.)",
+                    "",
+                    "Retry and select 'Use built-in Rclone OAuth' for zero-config login.",
+                ],
+                wait_key=True,
+            )
+            return
+        if cid:
+            csec_in = modal_input(stdscr, "Custom OAuth Client Secret (leave empty if none)", "", secret=True)
+            if csec_in is None:
+                return
+            csec = csec_in.strip()
 
     docker_cmd = get_docker_cmd(stdscr)
     if not docker_cmd:
@@ -759,12 +799,12 @@ def rclone_tui_connect(stdscr: Any, state_file: str, state: dict[str, Any], inst
     cname = "mhs-rclone-auth"
     subprocess.run(docker_cmd + ["rm", "-f", cname], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     auth_cmd = docker_cmd + ["run", "--rm", "--name", cname, "--network", "host", "rclone/rclone:1.69.1", "authorize", picked_type]
-    if cid.strip():
-        auth_cmd.append(cid.strip())
+    if cid:
+        auth_cmd.append(cid)
         if csec:
             auth_cmd.append(csec)
 
-    proc = subprocess.Popen(auth_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    proc = subprocess.Popen(auth_cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     q_lines: queue.Queue[str] = queue.Queue()
 
     def _rclone_reader() -> None:
