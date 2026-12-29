@@ -84,8 +84,11 @@ port_in_use_tcp_udp() {
   if command -v ss >/dev/null 2>&1; then
     if ss -H -tuln 2>/dev/null | awk -v ip="$check_ip" -v p=":${port}" '
       {
-        local_addr=$5
-        if (local_addr == "0.0.0.0" p || local_addr == "*" p || local_addr == "[::]" p || local_addr == "::" p || local_addr == ip p || local_addr == "127.0.0.53" p) {
+        addr=$5
+        sub(/%[^:]*/, "", addr)
+        if (addr == "0.0.0.0" p || addr == "*" p || addr == "[::]" p || addr == "::" p || addr == ip p) {
+          found=1
+        } else if (ip == "0.0.0.0" && length(addr) >= length(p) && substr(addr, length(addr) - length(p) + 1) == p) {
           found=1
         }
       }
@@ -116,21 +119,16 @@ resolve_pihole_dns_binding() {
 
   if command -v ss >/dev/null 2>&1; then
     local listeners=""
-    listeners="$(ss -H -tuln 'sport = :53' 2>/dev/null | awk '{print $5}' || true)"
+    listeners="$(ss -H -tuln 'sport = :53' 2>/dev/null | awk '{addr=$5; sub(/%[^:]*/, "", addr); print addr}' || true)"
     [[ -z "$listeners" ]] && return 0
 
-    # If wildcard *:53 or 0.0.0.0:53 is listening, 53 cannot bind anywhere -> move to 5353
+    local has_wildcard=0
     if printf '%s\n' "$listeners" | grep -Eq '^(0\.0\.0\.0|\*|\[::\]|::):53$'; then
-      # shellcheck disable=SC2034
-      PIHOLE_RESOLVED_BIND_IP="0.0.0.0"
-      # shellcheck disable=SC2034
-      PIHOLE_RESOLVED_PORT="5353"
-      echo "Note: Host port 53 is already bound on all interfaces; using Pi-hole DNS port 5353." >&2
-      return 0
+      has_wildcard=1
     fi
 
     # Often systemd-resolved holds only 127.0.0.53:53; binding specifically to HOST_IP avoids conflict
-    if [[ -n "$host_ip" && "$host_ip" != "127.0.0.1" && "$host_ip" != "127.0.0.53" ]] && ! printf '%s\n' "$listeners" | grep -Fq "${host_ip}:53"; then
+    if [[ "$has_wildcard" -eq 0 && -n "$host_ip" && "$host_ip" != "127.0.0.1" && "$host_ip" != "127.0.0.53" && "$host_ip" != "0.0.0.0" ]] && ! printf '%s\n' "$listeners" | grep -Fq "${host_ip}:53"; then
       # shellcheck disable=SC2034
       PIHOLE_RESOLVED_BIND_IP="$host_ip"
       # shellcheck disable=SC2034
@@ -139,11 +137,25 @@ resolve_pihole_dns_binding() {
       return 0
     fi
 
+    # Port 53 unavailable; pick first free non-mDNS fallback port (skip 5353 used by Avahi/mDNS)
+    local cand="" fallback_port="5354"
+    for cand in 5354 5355 5380 5453 1053 15353; do
+      if ! port_in_use_tcp_udp "0.0.0.0" "$cand"; then
+        fallback_port="$cand"
+        # shellcheck disable=SC2034
+        PIHOLE_RESOLVED_BIND_IP="0.0.0.0"
+        # shellcheck disable=SC2034
+        PIHOLE_RESOLVED_PORT="$fallback_port"
+        echo "Note: Port 53 on ${host_ip} is already in use; using Pi-hole DNS port ${fallback_port}." >&2
+        return 0
+      fi
+    done
+
     # shellcheck disable=SC2034
     PIHOLE_RESOLVED_BIND_IP="0.0.0.0"
     # shellcheck disable=SC2034
-    PIHOLE_RESOLVED_PORT="5353"
-    echo "Note: Port 53 on ${host_ip} is already in use; using Pi-hole DNS port 5353." >&2
+    PIHOLE_RESOLVED_PORT="$fallback_port"
+    echo "Note: Port 53 on ${host_ip} is already in use; using Pi-hole DNS port ${fallback_port}." >&2
   fi
 }
 

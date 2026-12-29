@@ -429,28 +429,56 @@ def run_in_tui_shell(stdscr: Any, state_file: str, state: dict[str, Any], instal
 
 
 def show_popup_box(stdscr: Any, title: str, lines: list[str], wait_key: bool = True) -> None:
-    """Render a centered scrollable/clipped message box inside curses."""
+    """Render a centered scrollable message box inside curses with line wrapping."""
+    import textwrap
+
     max_y, max_x = stdscr.getmaxyx()
-    w = min(max(54, max_x - 6), 92)
-    h = min(max(10, len(lines) + 5), max_y - 2)
+    w = min(max(54, max_x - 6), 96)
+    inner_w = max(20, w - 4)
+    wrapped: list[str] = []
+    for raw in lines:
+        if not raw:
+            wrapped.append("")
+        elif len(raw) <= inner_w:
+            wrapped.append(raw)
+        else:
+            wrapped.extend(textwrap.wrap(raw, width=inner_w, break_long_words=True, break_on_hyphens=False))
+
+    h = min(max(10, len(wrapped) + 5), max_y - 2)
     y = max(0, (max_y - h) // 2)
     x = max(1, (max_x - w) // 2)
     win = curses.newwin(h, w, y, x)
     win.keypad(True)
-    win.erase()
-    win.box()
-    win.addnstr(1, 2, title, w - 4, curses.A_BOLD)
-    body_h = h - 4
-    for i, line in enumerate(lines[:body_h]):
-        win.addnstr(2 + i, 2, line, w - 4)
-    if wait_key:
-        win.addnstr(h - 2, 2, "Press Enter, Esc, Space, or q to continue...", w - 4, curses.A_DIM)
-    win.refresh()
+    body_h = max(3, h - 4)
+    max_scroll = max(0, len(wrapped) - body_h)
+    scroll = max_scroll if not wait_key else 0
+
+    def _draw() -> None:
+        win.erase()
+        win.box()
+        win.addnstr(1, 2, title, inner_w, curses.A_BOLD)
+        for i in range(body_h):
+            pos = scroll + i
+            if pos >= len(wrapped):
+                break
+            win.addnstr(2 + i, 2, wrapped[pos], inner_w)
+        if wait_key:
+            hint = "Up/Down: Scroll | Enter, Esc, Space, q: Continue..." if max_scroll > 0 else "Press Enter, Esc, Space, or q to continue..."
+            win.addnstr(h - 2, 2, hint, inner_w, curses.A_DIM)
+        win.refresh()
+
+    _draw()
     if wait_key:
         while True:
             ch = win.get_wch()
             if ch in ("\n", "\r", curses.KEY_ENTER, "\x1b", " ", "q", "Q", curses.KEY_LEFT):
                 break
+            if ch in (curses.KEY_UP, "k") and scroll > 0:
+                scroll -= 1
+                _draw()
+            elif ch in (curses.KEY_DOWN, "j") and scroll < max_scroll:
+                scroll += 1
+                _draw()
 
 
 def qr_tui_modal(stdscr: Any, state: dict[str, Any]) -> None:

@@ -484,6 +484,18 @@ execute_install_pipeline() {
     install_lazydocker_host
   fi
 
+  if [[ "$SKIP_UP" -eq 0 ]]; then
+    ensure_docker_running
+    # Stop existing containers from this stack first so old bindings (e.g. Pi-hole :53)
+    # do not trigger false port-in-use conflicts when resolving ports.
+    if "${DOCKER_CMD[@]}" ps -a --filter "label=com.docker.compose.project=$(basename "$ROOT_DIR")" --format '{{.Names}}' 2>/dev/null | grep -q .; then
+      echo "Stopping existing my-home-server containers before resolving ports..."
+      local -a down_args=(-f "${ROOT_DIR}/compose.yml" --profile '*' down --remove-orphans)
+      [[ -f "$ENV_FILE" ]] && down_args=(--env-file "$ENV_FILE" "${down_args[@]}")
+      "${DOCKER_COMPOSE_CMD[@]}" "${down_args[@]}" || true
+    fi
+  fi
+
   build_profiles_and_env
 
   local -a COMPOSE_ARGS=(--env-file "$ENV_FILE" -f "${ROOT_DIR}/compose.yml")
@@ -505,10 +517,7 @@ execute_install_pipeline() {
     fi
   fi
 
-  ensure_docker_running
-
-  echo "Enforcing selected profiles (${COMPOSE_PROFILES:-none})..."
-  "${DOCKER_COMPOSE_CMD[@]}" --env-file "$ENV_FILE" -f "${ROOT_DIR}/compose.yml" --profile '*' down --remove-orphans || true
+  echo "Starting selected profiles (${COMPOSE_PROFILES:-none})..."
 
   # 1. Start backend services FIRST so Jellyfin/Navidrome/Rclone are live before Glance
   local -a BACKEND_SVCS=()
