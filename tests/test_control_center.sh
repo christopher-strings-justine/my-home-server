@@ -156,12 +156,15 @@ EOF
   assert_contains "${WORK_DIR}/summary.txt" 'Navidrome'
 )
 
-echo "5) Testing Caddy + Tailscale DNS linking in Caddyfile..."
+echo "5) Testing Caddy + Tailscale DNS linking & stray Caddyfile dir cleanup..."
 (
   cd "$WORK_DIR"
+  rm -rf "${WORK_DIR}/generated/Caddyfile"
+  mkdir -p "${WORK_DIR}/generated/Caddyfile"
   sed -i 's/^TAILSCALE_DNS=.*/TAILSCALE_DNS="homelab.tailnet-abc.ts.net"/' .env
   ./scripts/generate-configs.sh "${WORK_DIR}/.env"
 )
+[[ -f "${WORK_DIR}/generated/Caddyfile" ]] || { echo "ASSERTION FAILED: generated/Caddyfile should be a regular file" >&2; exit 1; }
 assert_contains "${WORK_DIR}/generated/Caddyfile" 'http://homelab.tailnet-abc.ts.net, :80 {'
 
 echo "6) Testing secret preservation on re-run..."
