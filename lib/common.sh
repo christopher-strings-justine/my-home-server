@@ -130,7 +130,10 @@ prompt_password_confirm() {
   done
 }
 
+# Used by caller scripts (install.sh, stop.sh, uninstall.sh)
+# shellcheck disable=SC2034
 DOCKER_COMPOSE_CMD=(docker compose)
+# shellcheck disable=SC2034
 DOCKER_CMD=(docker)
 
 ensure_dependencies() {
@@ -142,7 +145,10 @@ ensure_dependencies() {
   if [[ ${#missing[@]} -gt 0 ]]; then
     echo "Missing required tools: ${missing[*]}"
     if command -v apt-get >/dev/null 2>&1; then
-      sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 || sudo apt-get install -y docker.io docker-compose-plugin
+      sudo apt-get update
+      if ! sudo apt-get install -y docker.io docker-compose-v2; then
+        sudo apt-get install -y docker.io docker-compose-plugin
+      fi
     elif command -v pacman >/dev/null 2>&1; then
       sudo pacman -Sy --noconfirm docker docker-compose
     elif command -v dnf >/dev/null 2>&1; then
@@ -164,7 +170,9 @@ ensure_dependencies() {
 ensure_docker_running() {
   ensure_dependencies
   if docker info >/dev/null 2>&1; then
+    # shellcheck disable=SC2034
     DOCKER_CMD=(docker)
+    # shellcheck disable=SC2034
     DOCKER_COMPOSE_CMD=(docker compose)
     return 0
   fi
@@ -183,10 +191,14 @@ ensure_docker_running() {
   fi
 
   if docker info >/dev/null 2>&1; then
+    # shellcheck disable=SC2034
     DOCKER_CMD=(docker)
+    # shellcheck disable=SC2034
     DOCKER_COMPOSE_CMD=(docker compose)
   elif sudo docker info >/dev/null 2>&1; then
+    # shellcheck disable=SC2034
     DOCKER_CMD=(sudo docker)
+    # shellcheck disable=SC2034
     DOCKER_COMPOSE_CMD=(sudo docker compose)
     echo "Note: Using 'sudo docker compose' (run 'sudo usermod -aG docker \$USER' and re-login for rootless access)."
   else
