@@ -442,12 +442,12 @@ def show_popup_box(stdscr: Any, title: str, lines: list[str], wait_key: bool = T
     for i, line in enumerate(lines[:body_h]):
         win.addnstr(2 + i, 2, line, w - 4)
     if wait_key:
-        win.addnstr(h - 2, 2, "Press Enter or Esc to continue...", w - 4, curses.A_DIM)
+        win.addnstr(h - 2, 2, "Press Enter, Esc, Space, or q to continue...", w - 4, curses.A_DIM)
     win.refresh()
     if wait_key:
         while True:
             ch = win.get_wch()
-            if ch in ("\n", "\r", curses.KEY_ENTER, "\x1b", " "):
+            if ch in ("\n", "\r", curses.KEY_ENTER, "\x1b", " ", "q", "Q", curses.KEY_LEFT):
                 break
 
 
@@ -619,23 +619,29 @@ def tailscale_tui_connect(stdscr: Any, state: dict[str, Any]) -> None:
             display = [ln for ln in lines_buf if ln.strip()][- (h - 6):]
             for i, ln in enumerate(display):
                 win.addnstr(3 + i, 2, ln, w - 4)
-            win.addnstr(h - 2, 2, "Waiting for approval... (Esc to cancel, o to re-open browser)", w - 4, curses.A_DIM)
+            win.addnstr(h - 2, 2, "Waiting for approval... (Esc or q to cancel, o to re-open browser)", w - 4, curses.A_DIM)
             win.refresh()
 
             try:
                 ch = win.get_wch()
-                if ch == "\x1b":
-                    proc.terminate()
+                if ch in ("\x1b", "q", "Q"):
+                    try:
+                        proc.terminate()
+                    except Exception:
+                        pass
                     return
                 if ch in ("o", "O") and auth_url and shutil.which("xdg-open"):
                     subprocess.Popen(["xdg-open", auth_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except curses.error:
                 pass
-            time.sleep(0.25)
+            time.sleep(0.15)
     finally:
         win.nodelay(False)
         if proc.poll() is None:
-            proc.terminate()
+            try:
+                proc.terminate()
+            except Exception:
+                pass
 
 
 def get_docker_cmd(stdscr: Any) -> list[str] | None:
@@ -678,14 +684,14 @@ def rclone_tui_connect(stdscr: Any, state_file: str, state: dict[str, Any], inst
         win.erase()
         win.box()
         win.addnstr(1, 2, "Rclone Cloud Storage Setup (--network host OAuth)", w - 4, curses.A_BOLD)
-        win.addnstr(2, 2, "Select provider (Enter to connect, Esc to cancel):", w - 4, curses.A_DIM)
+        win.addnstr(2, 2, "Select provider (Enter to connect, Esc/q/Left to cancel):", w - 4, curses.A_DIM)
         for i, (_, label) in enumerate(providers):
             attr = curses.A_REVERSE if i == idx else curses.A_NORMAL
             win.addnstr(4 + i, 2, f" {label}".ljust(w - 4), w - 4, attr)
         win.refresh()
 
         ch = win.get_wch()
-        if ch == "\x1b":
+        if ch in ("\x1b", "q", "Q", curses.KEY_LEFT):
             return
         if ch in (curses.KEY_UP, "k"):
             idx = (idx - 1) % len(providers)
@@ -719,7 +725,9 @@ def rclone_tui_connect(stdscr: Any, state_file: str, state: dict[str, Any], inst
     if not docker_cmd:
         return
 
-    auth_cmd = docker_cmd + ["run", "--rm", "--network", "host", "rclone/rclone:1.69.1", "authorize", picked_type]
+    cname = "mhs-rclone-auth"
+    subprocess.run(docker_cmd + ["rm", "-f", cname], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    auth_cmd = docker_cmd + ["run", "--rm", "--name", cname, "--network", "host", "rclone/rclone:1.69.1", "authorize", picked_type]
     if cid.strip():
         auth_cmd.append(cid.strip())
         if csec:
@@ -740,6 +748,7 @@ def rclone_tui_connect(stdscr: Any, state_file: str, state: dict[str, Any], inst
     oauth_url = ""
     opened = False
     token_json = ""
+    got_end_paste = False
 
     w2 = min(max(60, max_x - 6), 92)
     h2 = 14
@@ -765,40 +774,50 @@ def rclone_tui_connect(stdscr: Any, state_file: str, state: dict[str, Any], inst
                     if not opened and shutil.which("xdg-open"):
                         opened = True
                         subprocess.Popen(["xdg-open", oauth_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                if ln.strip().startswith("{") and "access_token" in ln:
-                    token_json = ln.strip()
+                stripped = ln.strip()
+                if stripped.startswith("{") and "access_token" in stripped:
+                    token_json = stripped
+                if "End paste" in stripped:
+                    got_end_paste = True
 
             win2.erase()
             win2.box()
             win2.addnstr(1, 2, f"Authorizing '{rname}' ({picked_type}) via Host Network (127.0.0.1:53682)", w2 - 4, curses.A_BOLD)
             if oauth_url:
                 win2.addnstr(3, 2, f"Browser URL: {oauth_url}", w2 - 4)
-                win2.addnstr(4, 2, "Opened browser automatically (or press 'o' to open, Esc to cancel).", w2 - 4, curses.A_DIM)
+                win2.addnstr(4, 2, "Opened browser automatically ('o' re-open, Esc or q to cancel).", w2 - 4, curses.A_DIM)
             else:
                 win2.addnstr(3, 2, "Starting Rclone OAuth listener on 127.0.0.1:53682...", w2 - 4)
             for i, ln in enumerate(out_lines[-(h2 - 8):]):
                 win2.addnstr(6 + i, 2, ln, w2 - 4, curses.A_DIM)
             win2.refresh()
 
-            if done_eof or proc.poll() is not None:
+            if done_eof or (got_end_paste and token_json) or proc.poll() is not None:
                 break
 
             try:
                 ch = win2.get_wch()
-                if ch == "\x1b":
-                    proc.terminate()
+                if ch in ("\x1b", "q", "Q"):
+                    subprocess.run(docker_cmd + ["rm", "-f", cname], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
                     return
                 if ch in ("o", "O") and oauth_url and shutil.which("xdg-open"):
                     subprocess.Popen(["xdg-open", oauth_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except curses.error:
                 pass
-            time.sleep(0.2)
+            time.sleep(0.15)
     finally:
         win2.nodelay(False)
+        if proc.poll() is None:
+            subprocess.run(docker_cmd + ["rm", "-f", cname], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
     if not token_json:
         show_popup_box(stdscr, "Rclone Auth Failed", out_lines[-10:] or ["No OAuth token received."])
         return
+
+    win2.erase()
+    win2.box()
+    win2.addnstr(1, 2, f"Saving remote '{rname}:' ({picked_type})...", w2 - 4, curses.A_BOLD)
+    win2.refresh()
 
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     cfg_dir = os.path.join(repo_root, "data", "rclone", "config")
@@ -1293,6 +1312,7 @@ def main() -> int:
         print("tui.py self-test OK")
         return 0
 
+    os.environ.setdefault("ESCDELAY", "25")
     updated = curses.wrapper(run_tui, state, args.state_file, args.install_script)
     with open(args.state_file, "w", encoding="utf-8") as f:
         json.dump(updated, f, indent=2)
