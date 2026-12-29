@@ -106,6 +106,30 @@ port_in_use_tcp_udp() {
 PIHOLE_RESOLVED_BIND_IP="0.0.0.0"
 # shellcheck disable=SC2034
 PIHOLE_RESOLVED_PORT="53"
+# shellcheck disable=SC2034
+RESOLVED_FREE_PORT=""
+
+resolve_free_port() {
+  local bind_ip="${1:-0.0.0.0}"
+  local req_port="$2"
+  local label="${3:-service}"
+  # shellcheck disable=SC2034
+  RESOLVED_FREE_PORT="$req_port"
+  command -v ss >/dev/null 2>&1 || return 0
+  if ! port_in_use_tcp_udp "$bind_ip" "$req_port"; then
+    return 0
+  fi
+  local offset cand
+  for offset in $(seq 1 20); do
+    cand=$((req_port + offset))
+    if ! port_in_use_tcp_udp "$bind_ip" "$cand"; then
+      # shellcheck disable=SC2034
+      RESOLVED_FREE_PORT="$cand"
+      echo "Note: Port ${req_port} is already in use on host; using ${label} port ${cand}." >&2
+      return 0
+    fi
+  done
+}
 
 resolve_pihole_dns_binding() {
   local host_ip="$1"
@@ -521,16 +545,27 @@ print_important_summary() {
   )
 }
 
+clear_stale_tailscale_serve_ports() {
+  command -v tailscale >/dev/null 2>&1 || return 0
+  tailscale status >/dev/null 2>&1 || return 0
+  local status_out=""
+  status_out="$(tailscale serve status 2>/dev/null || true)"
+  [[ -z "$status_out" || "$status_out" == *"No serve config"* ]] && return 0
+  local p
+  for p in "$@"; do
+    [[ -z "$p" ]] && continue
+    if printf '%s\n' "$status_out" | grep -q ":${p}"; then
+      if command -v sudo >/dev/null 2>&1 && { [[ -t 0 ]] || sudo -n true 2>/dev/null; }; then
+        sudo tailscale serve --https="$p" off >/dev/null 2>&1 || true
+      fi
+    fi
+  done
+}
+
 configure_tailscale_serve() {
   local use_caddy="${1:-0}"
   local caddy_port="${2:-80}"
   local dash_port="${3:-}"
-  local profiles="${4:-}"
-  local pihole_port="${5:-8080}"
-  local jellyfin_port="${6:-8096}"
-  local navidrome_port="${7:-4533}"
-  local scrutiny_port="${8:-8086}"
-  local rclone_port="${9:-5572}"
 
   command -v tailscale >/dev/null 2>&1 || return 0
 
@@ -540,21 +575,6 @@ configure_tailscale_serve() {
       echo "Warning: tailscale serve failed for Caddy; ensure HTTPS certificates are enabled in your tailnet." >&2
       return 0
     }
-    if [[ ",${profiles}," == *",pihole,"* ]]; then
-      sudo tailscale serve --bg --https="${pihole_port}" "http://127.0.0.1:${pihole_port}" >/dev/null 2>&1 || true
-    fi
-    if [[ ",${profiles}," == *",jellyfin,"* ]]; then
-      sudo tailscale serve --bg --https="${jellyfin_port}" "http://127.0.0.1:${jellyfin_port}" >/dev/null 2>&1 || true
-    fi
-    if [[ ",${profiles}," == *",navidrome,"* ]]; then
-      sudo tailscale serve --bg --https="${navidrome_port}" "http://127.0.0.1:${navidrome_port}" >/dev/null 2>&1 || true
-    fi
-    if [[ ",${profiles}," == *",scrutiny,"* ]]; then
-      sudo tailscale serve --bg --https="${scrutiny_port}" "http://127.0.0.1:${scrutiny_port}" >/dev/null 2>&1 || true
-    fi
-    if [[ ",${profiles}," == *",rclone,"* ]]; then
-      sudo tailscale serve --bg --https="${rclone_port}" "http://127.0.0.1:${rclone_port}" >/dev/null 2>&1 || true
-    fi
   elif [[ -n "$dash_port" ]]; then
     echo "Linking Tailscale HTTPS (443) -> Dashboard (127.0.0.1:${dash_port})..."
     sudo tailscale serve --bg --https=443 "http://127.0.0.1:${dash_port}" || {

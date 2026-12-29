@@ -283,6 +283,8 @@ build_profiles_and_env() {
       resolve_pihole_dns_binding "$HOST_IP" "$PIHOLE_DNS_PORT"
       PIHOLE_DNS_BIND_IP="$PIHOLE_RESOLVED_BIND_IP"
       PIHOLE_DNS_PORT="$PIHOLE_RESOLVED_PORT"
+      resolve_free_port "$SERVICE_BIND_IP" "$PIHOLE_PORT" "Pi-hole Web"
+      PIHOLE_PORT="$RESOLVED_FREE_PORT"
     fi
     if [[ -z "$PIHOLE_PASSWORD" ]]; then
       PIHOLE_PASSWORD="$(generate_random_secret 12)"
@@ -294,22 +296,38 @@ build_profiles_and_env() {
     ensure_dir "${ROOT_DIR}/data/jellyfin/config" >/dev/null
     ensure_dir "${ROOT_DIR}/data/jellyfin/cache" >/dev/null
     ensure_dir "$JELLYFIN_MEDIA_DIR" >/dev/null
+    if [[ "$SKIP_UP" -eq 0 ]]; then
+      resolve_free_port "$SERVICE_BIND_IP" "$JELLYFIN_PORT" "Jellyfin"
+      JELLYFIN_PORT="$RESOLVED_FREE_PORT"
+    fi
   fi
 
   if [[ ",${COMPOSE_PROFILES}," == *",navidrome,"* ]]; then
     ensure_dir "${ROOT_DIR}/data/navidrome" >/dev/null
     ensure_dir "$NAVIDROME_MUSIC_DIR" >/dev/null
     ensure_dir "$NAVIDROME_PLAYLISTS_DIR" >/dev/null
+    if [[ "$SKIP_UP" -eq 0 ]]; then
+      resolve_free_port "$SERVICE_BIND_IP" "$NAVIDROME_PORT" "Navidrome"
+      NAVIDROME_PORT="$RESOLVED_FREE_PORT"
+    fi
   fi
 
   if [[ ",${COMPOSE_PROFILES}," == *",scrutiny,"* ]]; then
     ensure_dir "${ROOT_DIR}/data/scrutiny/config" >/dev/null
     ensure_dir "${ROOT_DIR}/data/scrutiny/influxdb" >/dev/null
+    if [[ "$SKIP_UP" -eq 0 ]]; then
+      resolve_free_port "$SERVICE_BIND_IP" "$SCRUTINY_PORT" "Scrutiny"
+      SCRUTINY_PORT="$RESOLVED_FREE_PORT"
+    fi
   fi
 
   if [[ ",${COMPOSE_PROFILES}," == *",rclone,"* ]]; then
     ensure_dir "${ROOT_DIR}/data/rclone/config" >/dev/null
     ensure_dir "$CLOUD_DATA_DIR" >/dev/null
+    if [[ "$SKIP_UP" -eq 0 ]]; then
+      resolve_free_port "$SERVICE_BIND_IP" "$RCLONE_PORT" "Rclone WebUI"
+      RCLONE_PORT="$RESOLVED_FREE_PORT"
+    fi
     if [[ -z "$RCLONE_PASS" ]]; then
       RCLONE_PASS="$(generate_random_secret 12)"
       echo "Generated Rclone WebUI password (saved to .env)."
@@ -318,10 +336,29 @@ build_profiles_and_env() {
 
   if [[ ",${COMPOSE_PROFILES}," == *",homarr,"* ]]; then
     ensure_dir "${ROOT_DIR}/data/homarr" >/dev/null
+    if [[ "$SKIP_UP" -eq 0 ]]; then
+      resolve_free_port "0.0.0.0" "$HOMARR_PORT" "Homarr"
+      HOMARR_PORT="$RESOLVED_FREE_PORT"
+    fi
     if [[ -z "$HOMARR_ENCRYPTION_KEY" ]]; then
       HOMARR_ENCRYPTION_KEY="$(generate_random_secret 32)"
       echo "Generated Homarr encryption key (saved to .env)."
     fi
+  fi
+
+  if [[ ",${COMPOSE_PROFILES}," == *",glance,"* ]] && [[ "$SKIP_UP" -eq 0 ]]; then
+    resolve_free_port "0.0.0.0" "$GLANCE_PORT" "Glance"
+    GLANCE_PORT="$RESOLVED_FREE_PORT"
+  fi
+
+  if [[ ",${COMPOSE_PROFILES}," == *",homer,"* ]] && [[ "$SKIP_UP" -eq 0 ]]; then
+    resolve_free_port "0.0.0.0" "$HOMER_PORT" "Homer"
+    HOMER_PORT="$RESOLVED_FREE_PORT"
+  fi
+
+  CADDY_HTTPS_BIND_IP="0.0.0.0"
+  if [[ "$TAILSCALE_ENABLED" -eq 1 && "$TAILSCALE_SERVE_MODE" != "skip" ]]; then
+    CADDY_HTTPS_BIND_IP="127.0.0.1"
   fi
 
   if [[ ",${COMPOSE_PROFILES}," == *",caddy,"* ]]; then
@@ -365,6 +402,7 @@ build_profiles_and_env() {
   upsert_env_var "$ENV_FILE" "HOMARR_ENCRYPTION_KEY" "$HOMARR_ENCRYPTION_KEY"
   upsert_env_var "$ENV_FILE" "HOMER_PORT" "$HOMER_PORT"
   upsert_env_var "$ENV_FILE" "CADDY_HTTP_PORT" "$CADDY_HTTP_PORT"
+  upsert_env_var "$ENV_FILE" "CADDY_HTTPS_BIND_IP" "$CADDY_HTTPS_BIND_IP"
   upsert_env_var "$ENV_FILE" "CADDY_HTTPS_PORT" "$CADDY_HTTPS_PORT"
   upsert_env_var "$ENV_FILE" "PIHOLE_DNS_BIND_IP" "$PIHOLE_DNS_BIND_IP"
   upsert_env_var "$ENV_FILE" "PIHOLE_DNS_PORT" "$PIHOLE_DNS_PORT"
@@ -494,6 +532,7 @@ execute_install_pipeline() {
       [[ -f "$ENV_FILE" ]] && down_args=(--env-file "$ENV_FILE" "${down_args[@]}")
       "${DOCKER_COMPOSE_CMD[@]}" "${down_args[@]}" || true
     fi
+    clear_stale_tailscale_serve_ports "$PIHOLE_PORT" "$JELLYFIN_PORT" "$NAVIDROME_PORT" "$SCRUTINY_PORT" "$RCLONE_PORT" 8080 8096 4533 8086 5572
   fi
 
   build_profiles_and_env
@@ -547,8 +586,8 @@ execute_install_pipeline() {
     [[ "$DASHBOARD" == "homarr" ]] && dash_port="$HOMARR_PORT"
     [[ "$DASHBOARD" == "homer" ]] && dash_port="$HOMER_PORT"
 
-    if [[ "$TAILSCALE_SERVE_MODE" == "enable" ]] || [[ "$TAILSCALE_SERVE_MODE" == "prompt" && "$in_tui" -eq 1 ]] || { [[ "$TAILSCALE_SERVE_MODE" == "prompt" && "$NON_INTERACTIVE" -eq 0 && "$in_tui" -eq 0 ]] && prompt_yes_no "Link Tailscale HTTPS (tailscale serve) to Caddy and selected services?" "Y"; }; then
-      configure_tailscale_serve "$USE_CADDY" "$CADDY_HTTP_PORT" "$dash_port" "$COMPOSE_PROFILES" "$PIHOLE_PORT" "$JELLYFIN_PORT" "$NAVIDROME_PORT" "$SCRUTINY_PORT" "$RCLONE_PORT"
+    if [[ "$TAILSCALE_SERVE_MODE" == "enable" ]] || [[ "$TAILSCALE_SERVE_MODE" == "prompt" && "$in_tui" -eq 1 ]] || { [[ "$TAILSCALE_SERVE_MODE" == "prompt" && "$NON_INTERACTIVE" -eq 0 && "$in_tui" -eq 0 ]] && prompt_yes_no "Link Tailscale HTTPS (tailscale serve) to Caddy / Dashboard on port 443?" "Y"; }; then
+      configure_tailscale_serve "$USE_CADDY" "$CADDY_HTTP_PORT" "$dash_port"
       TAILSCALE_SERVE_ENABLED=1
       upsert_env_var "$ENV_FILE" "TAILSCALE_SERVE_ENABLED" "1"
     fi
