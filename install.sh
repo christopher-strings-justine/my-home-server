@@ -364,6 +364,16 @@ build_profiles_and_env() {
   if [[ ",${COMPOSE_PROFILES}," == *",caddy,"* ]]; then
     ensure_dir "${ROOT_DIR}/data/caddy/data" >/dev/null
     ensure_dir "${ROOT_DIR}/data/caddy/config" >/dev/null
+    if [[ "$SKIP_UP" -eq 0 ]]; then
+      if [[ "$CADDY_HTTPS_BIND_IP" == "0.0.0.0" ]] && port_in_use_tcp_udp "0.0.0.0" "$CADDY_HTTPS_PORT" && ! port_in_use_tcp_udp "127.0.0.1" "$CADDY_HTTPS_PORT"; then
+        CADDY_HTTPS_BIND_IP="127.0.0.1"
+        echo "Note: Port ${CADDY_HTTPS_PORT} is already bound on an external interface; binding Caddy HTTPS to 127.0.0.1:${CADDY_HTTPS_PORT}." >&2
+      fi
+      resolve_free_port "0.0.0.0" "$CADDY_HTTP_PORT" "Caddy HTTP"
+      CADDY_HTTP_PORT="$RESOLVED_FREE_PORT"
+      resolve_free_port "$CADDY_HTTPS_BIND_IP" "$CADDY_HTTPS_PORT" "Caddy HTTPS"
+      CADDY_HTTPS_PORT="$RESOLVED_FREE_PORT"
+    fi
   fi
 
   JELLYFIN_PUB_URL="http://${HOST_IP}:${JELLYFIN_PORT}"
