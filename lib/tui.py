@@ -6,6 +6,7 @@ with reactive dependent linking and in-TUI execution of Tailscale, Rclone, QR, a
 from __future__ import annotations
 
 import argparse
+import configparser
 import curses
 import json
 import os
@@ -569,6 +570,8 @@ def tailscale_tui_connect(stdscr: Any, state: dict[str, Any]) -> None:
     win.keypad(True)
     win.nodelay(True)
 
+    spinner = ["|", "/", "-", "\\"]
+    tick = 0
     try:
         while True:
             while True:
@@ -613,13 +616,15 @@ def tailscale_tui_connect(stdscr: Any, state: dict[str, Any]) -> None:
 
             win.erase()
             win.box()
-            win.addnstr(1, 2, "Tailscale Login (Inside TUI - Scan QR or Approve in Browser)", w - 4, curses.A_BOLD)
+            spin_ch = spinner[tick % len(spinner)]
+            tick += 1
+            win.addnstr(1, 2, f"[{spin_ch}] Tailscale Login (Inside TUI - Scan QR or Approve in Browser)", w - 4, curses.A_BOLD)
             if auth_url:
                 win.addnstr(2, 2, f"Auth URL: {auth_url}", w - 4)
             display = [ln for ln in lines_buf if ln.strip()][- (h - 6):]
             for i, ln in enumerate(display):
                 win.addnstr(3 + i, 2, ln, w - 4)
-            win.addnstr(h - 2, 2, "Waiting for approval... (Esc or q to cancel, o to re-open browser)", w - 4, curses.A_DIM)
+            win.addnstr(h - 2, 2, f"[{spin_ch}] Waiting for approval... (Esc or q to cancel, o to re-open browser)", w - 4, curses.A_DIM)
             win.refresh()
 
             try:
@@ -657,6 +662,31 @@ def get_docker_cmd(stdscr: Any) -> list[str] | None:
         show_popup_box(stdscr, "Sudo Failed", ["Invalid sudo password."])
         return None
     return ["sudo", "-n", "docker"]
+
+
+def save_rclone_remote_ini(cfg_dir: str, rname: str, rtype: str, token_json: str, cid: str = "", csec: str = "") -> None:
+    """Write remote directly into rclone.conf INI without interactive prompts."""
+    os.makedirs(cfg_dir, exist_ok=True)
+    conf_path = os.path.join(cfg_dir, "rclone.conf")
+    cp = configparser.RawConfigParser()
+    if os.path.exists(conf_path):
+        cp.read(conf_path, encoding="utf-8")
+    if not cp.has_section(rname):
+        cp.add_section(rname)
+    cp.set(rname, "type", rtype)
+    if rtype == "drive":
+        cp.set(rname, "scope", "drive")
+    if cid.strip():
+        cp.set(rname, "client_id", cid.strip())
+    if csec:
+        cp.set(rname, "client_secret", csec)
+    cp.set(rname, "token", token_json)
+    with open(conf_path, "w", encoding="utf-8") as f:
+        cp.write(f)
+    try:
+        os.chmod(conf_path, 0o600)
+    except OSError:
+        pass
 
 
 def rclone_tui_connect(stdscr: Any, state_file: str, state: dict[str, Any], install_script: str) -> None:
@@ -756,6 +786,9 @@ def rclone_tui_connect(stdscr: Any, state_file: str, state: dict[str, Any], inst
     win2.keypad(True)
     win2.nodelay(True)
 
+    spinner = ["|", "/", "-", "\\"]
+    tick = 0
+    start_ts = time.monotonic()
     try:
         while True:
             done_eof = False
@@ -780,14 +813,17 @@ def rclone_tui_connect(stdscr: Any, state_file: str, state: dict[str, Any], inst
                 if "End paste" in stripped:
                     got_end_paste = True
 
+            elapsed = int(time.monotonic() - start_ts)
+            spin_ch = spinner[tick % len(spinner)]
+            tick += 1
             win2.erase()
             win2.box()
-            win2.addnstr(1, 2, f"Authorizing '{rname}' ({picked_type}) via Host Network (127.0.0.1:53682)", w2 - 4, curses.A_BOLD)
+            win2.addnstr(1, 2, f"[{spin_ch}] Authorizing '{rname}' ({picked_type}) via Host Network ({elapsed}s)", w2 - 4, curses.A_BOLD)
             if oauth_url:
                 win2.addnstr(3, 2, f"Browser URL: {oauth_url}", w2 - 4)
                 win2.addnstr(4, 2, "Opened browser automatically ('o' re-open, Esc or q to cancel).", w2 - 4, curses.A_DIM)
             else:
-                win2.addnstr(3, 2, "Starting Rclone OAuth listener on 127.0.0.1:53682...", w2 - 4)
+                win2.addnstr(3, 2, f"[{spin_ch}] Starting Rclone OAuth listener on 127.0.0.1:53682...", w2 - 4)
             for i, ln in enumerate(out_lines[-(h2 - 8):]):
                 win2.addnstr(6 + i, 2, ln, w2 - 4, curses.A_DIM)
             win2.refresh()
@@ -821,22 +857,33 @@ def rclone_tui_connect(stdscr: Any, state_file: str, state: dict[str, Any], inst
 
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     cfg_dir = os.path.join(repo_root, "data", "rclone", "config")
-    os.makedirs(cfg_dir, exist_ok=True)
-    create_cmd = docker_cmd + [
-        "run", "--rm", "--network", "host",
-        "-v", f"{cfg_dir}:/config/rclone",
-        "rclone/rclone:1.69.1", "config", "create", rname, picked_type,
-        f"token={token_json}",
-    ]
-    if cid.strip():
-        create_cmd.append(f"client_id={cid.strip()}")
-        if csec:
-            create_cmd.append(f"client_secret={csec}")
-    if picked_type == "drive":
-        create_cmd.append("scope=drive")
+    saved_ok = False
+    err_msg = ""
+    try:
+        save_rclone_remote_ini(cfg_dir, rname, picked_type, token_json, cid, csec)
+        saved_ok = True
+    except PermissionError:
+        os.makedirs(cfg_dir, exist_ok=True)
+        create_cmd = docker_cmd + [
+            "run", "--rm", "--network", "host",
+            "-v", f"{cfg_dir}:/config/rclone",
+            "rclone/rclone:1.69.1", "config", "create", "--non-interactive", rname, picked_type,
+            f"token={token_json}",
+        ]
+        if cid.strip():
+            create_cmd.append(f"client_id={cid.strip()}")
+            if csec:
+                create_cmd.append(f"client_secret={csec}")
+        if picked_type == "drive":
+            create_cmd.append("scope=drive")
+        try:
+            res = subprocess.run(create_cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15, check=False)
+            saved_ok = res.returncode == 0
+            err_msg = res.stderr or res.stdout or "Failed to write rclone.conf"
+        except Exception as exc:
+            err_msg = str(exc)
 
-    res = subprocess.run(create_cmd, capture_output=True, text=True, check=False)
-    if res.returncode == 0:
+    if saved_ok:
         if "rclone" not in parse_csv(state["APPS_LIST"]):
             state["APPS_LIST"] = toggle_csv(state["APPS_LIST"], "rclone")
             recompute_dependents(state)
@@ -845,7 +892,7 @@ def rclone_tui_connect(stdscr: Any, state_file: str, state: dict[str, Any], inst
             "Use Rclone WebUI or 'rclone mount' into ./data/cloud after starting.",
         ])
     else:
-        show_popup_box(stdscr, "Save Remote Error", [res.stderr or res.stdout or "Failed to write rclone.conf"])
+        show_popup_box(stdscr, "Save Remote Error", [err_msg])
 
 
 def build_right_items(sec_id: str, state: dict[str, Any]) -> list[tuple[str, str]]:
@@ -1309,6 +1356,11 @@ def main() -> int:
         assert any(k == "gw_cal" for k, _ in items)
         sec_ids = [s[0] for s in LEFT_SECTIONS]
         assert sec_ids.index("glance_widgets") > sec_ids.index("action_install")
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            save_rclone_remote_ini(td, "drive", "drive", '{"access_token":"tok"}')
+            txt = open(os.path.join(td, "rclone.conf"), encoding="utf-8").read()
+            assert "[drive]" in txt and "scope = drive" in txt and "access_token" in txt
         print("tui.py self-test OK")
         return 0
 
