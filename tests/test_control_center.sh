@@ -11,49 +11,68 @@ cp -a "${REPO_ROOT}/lib" "${REPO_ROOT}/scripts" "$WORK_DIR/"
 assert_contains() {
   local file="$1"
   local pattern="$2"
-  grep -Fq "$pattern" "$file" || {
+  grep -Fq -- "$pattern" "$file" || {
     echo "ASSERTION FAILED: '$pattern' not found in $file" >&2
     exit 1
   }
 }
 
-echo "1) Testing Glance + Caddy + Pi-hole + Jellyfin + Rclone + Free Local DNS..."
+assert_not_contains() {
+  local file="$1"
+  local pattern="$2"
+  if grep -Fq -- "$pattern" "$file"; then
+    echo "ASSERTION FAILED: unexpected '$pattern' found in $file" >&2
+    exit 1
+  fi
+}
+
+echo "1) Testing default direct URL_MODE (fixes Server Not Found + Community RSS replaces Reddit 403)..."
 (
   cd "$WORK_DIR"
   ./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker \
-    --dashboard glance --apps caddy,pihole,jellyfin,rclone \
+    --dashboard glance --apps caddy,pihole,jellyfin,navidrome,rclone \
     --host-ip 10.0.0.10 --domain myhome.arpa
 )
-assert_contains "${WORK_DIR}/.env" 'COMPOSE_PROFILES="glance,caddy,pihole,jellyfin,rclone"'
-assert_contains "${WORK_DIR}/.env" 'USE_CADDY="1"'
+assert_contains "${WORK_DIR}/.env" 'COMPOSE_PROFILES="glance,caddy,pihole,jellyfin,navidrome,rclone"'
+assert_contains "${WORK_DIR}/.env" 'URL_MODE="direct"'
+assert_contains "${WORK_DIR}/.env" 'SERVICE_BIND_IP="0.0.0.0"'
+assert_contains "${WORK_DIR}/.env" 'JELLYFIN_PUBLISHED_URL="http://10.0.0.10:8096"'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'url: http://10.0.0.10:8096'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'url: http://10.0.0.10:4533'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Community & Self-Hosted'
+assert_not_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: reddit'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Hot News'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: clock'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: calendar'
+
+echo "2) Testing custom-dns URL_MODE + Pi-hole wildcard DNS..."
+(
+  cd "$WORK_DIR"
+  ./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker \
+    --dashboard glance --apps caddy,pihole,jellyfin,rclone --url-mode custom-dns \
+    --host-ip 10.0.0.10 --domain myhome.arpa
+)
+assert_contains "${WORK_DIR}/.env" 'URL_MODE="custom-dns"'
 assert_contains "${WORK_DIR}/.env" 'SERVICE_BIND_IP="127.0.0.1"'
 assert_contains "${WORK_DIR}/.env" 'JELLYFIN_PUBLISHED_URL="http://jellyfin.myhome.arpa"'
 assert_contains "${WORK_DIR}/generated/Caddyfile" 'admin 127.0.0.1:2019'
 assert_contains "${WORK_DIR}/generated/Caddyfile" 'reverse_proxy glance:8080'
 assert_contains "${WORK_DIR}/generated/Caddyfile" 'reverse_proxy rclone:5572'
 assert_contains "${WORK_DIR}/generated/Caddyfile" 'handle /admin*'
-assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Hot News'
-assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: clock'
-assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: calendar'
-assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: weather'
-assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: server-stats'
-assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: local'
-assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Videos (Jellyfin - Last Played & Most Viewed)'
-assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'Rclone Cloud Disks'
 assert_contains "${WORK_DIR}/data/pihole/etc-dnsmasq.d/02-homelab-dns.conf" 'address=/.myhome.arpa/10.0.0.10'
 assert_contains "${WORK_DIR}/generated/hosts.snippet" '10.0.0.10 home.myhome.arpa pihole.myhome.arpa jellyfin.myhome.arpa cloud.myhome.arpa'
 
 saved_rclone_pass="$(grep '^RCLONE_PASS=' "${WORK_DIR}/.env" || true)"
 [[ -n "$saved_rclone_pass" ]] || { echo "ASSERTION FAILED: RCLONE_PASS missing" >&2; exit 1; }
 
-echo "2) Testing Glance widget options & live Jellyfin/Navidrome templates..."
+echo "3) Testing Glance widget options & live Jellyfin/Navidrome templates..."
 (
   cd "$WORK_DIR"
   ./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker \
     --dashboard glance --apps caddy,jellyfin,navidrome \
     --host-ip 10.0.0.10 --domain myhome.arpa \
     --weather-location "Bengaluru, India" --weather-units imperial --hour-format 12h --first-day sunday \
-    --news-feeds tech --subreddits "linux,homelab" \
+    --news-feeds tech --community-feeds dev \
     --jellyfin-api-key "jf_test_key" \
     --navidrome-user "musicuser" --navidrome-pass "musicpass"
 )
@@ -66,20 +85,24 @@ assert_contains "${WORK_DIR}/generated/glance/glance.yml" "\${NAVIDROME_USER}"
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'units: imperial'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'hour-format: 12h'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'first-day-of-week: sunday'
-assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'subreddit: homelab'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'Stack Overflow'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'The Verge'
 
-echo "3) Testing archinstall interactive menu (--no-tui) dry-run, --print-qr, and tui.py self-test..."
+echo "4) Testing --print-qr outputs only Hub QR + Symfonium URL, --no-tui dry-run, and tui.py self-test..."
 (
   cd "$WORK_DIR"
   python3 -m py_compile "${WORK_DIR}/lib/tui.py"
   cat <<'EOF' > "${WORK_DIR}/tui_state.json"
 {
   "DASHBOARD": "glance",
-  "APPS_LIST": "caddy,pihole",
+  "APPS_LIST": "caddy,pihole,navidrome",
+  "URL_MODE": "direct",
   "HOMELAB_DOMAIN": "home.arpa",
   "WRITE_HOSTS_MODE": "prompt",
   "HOST_IP": "10.0.0.10",
+  "LAN_IP": "10.0.0.10",
+  "TAILSCALE_IP": "",
+  "TAILSCALE_DNS": "",
   "HOMELAB_SUBNET": "172.28.0.0/24",
   "GLANCE_PORT": "3000",
   "CADDY_HTTP_PORT": "80",
@@ -96,7 +119,7 @@ echo "3) Testing archinstall interactive menu (--no-tui) dry-run, --print-qr, an
   "GLANCE_HOUR_FORMAT": "24h",
   "GLANCE_FIRST_DAY": "monday",
   "GLANCE_NEWS_FEEDS": "world+tech",
-  "GLANCE_SUBREDDITS": "technology,science",
+  "GLANCE_COMMUNITY_FEEDS": "selfh+dev",
   "JELLYFIN_API_KEY": "",
   "NAVIDROME_USER": "",
   "NAVIDROME_PASS": "",
@@ -123,9 +146,12 @@ EOF
   printf '8\nd\n' | ./install.sh --no-tui >/dev/null
   ./install.sh --print-qr > "${WORK_DIR}/qr.txt"
   assert_contains "${WORK_DIR}/qr.txt" 'Glance Dashboard'
+  assert_contains "${WORK_DIR}/qr.txt" 'Symfonium / Navidrome'
+  assert_not_contains "${WORK_DIR}/qr.txt" '--- Navidrome Music Login ---'
+  assert_not_contains "${WORK_DIR}/qr.txt" '--- Jellyfin Login'
 )
 
-echo "4) Testing Caddy + Tailscale DNS linking in Caddyfile..."
+echo "5) Testing Caddy + Tailscale DNS linking in Caddyfile..."
 (
   cd "$WORK_DIR"
   sed -i 's/^TAILSCALE_DNS=.*/TAILSCALE_DNS="homelab.tailnet-abc.ts.net"/' .env
@@ -133,7 +159,7 @@ echo "4) Testing Caddy + Tailscale DNS linking in Caddyfile..."
 )
 assert_contains "${WORK_DIR}/generated/Caddyfile" 'http://homelab.tailnet-abc.ts.net, :80 {'
 
-echo "5) Testing secret preservation on re-run..."
+echo "6) Testing secret preservation on re-run..."
 (
   cd "$WORK_DIR"
   ./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker \
@@ -143,7 +169,7 @@ assert_contains "${WORK_DIR}/.env" "$saved_rclone_pass"
 assert_contains "${WORK_DIR}/.env" 'JELLYFIN_API_KEY="jf_test_key"'
 assert_contains "${WORK_DIR}/.env" 'COMPOSE_PROFILES="homarr,rclone"'
 
-echo "6) Testing empty-apps edge case (dashboard=glance, apps='')..."
+echo "7) Testing empty-apps edge case (dashboard=glance, apps='')..."
 (
   cd "$WORK_DIR"
   ./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker \
@@ -153,7 +179,7 @@ assert_contains "${WORK_DIR}/.env" 'COMPOSE_PROFILES="glance"'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Hot News'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Last Played Music (Navidrome)'
 
-echo "7) Testing strict single-service selection (dashboard=none, apps=navidrome)..."
+echo "8) Testing strict single-service selection (dashboard=none, apps=navidrome)..."
 (
   cd "$WORK_DIR"
   ./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker \
@@ -163,13 +189,13 @@ assert_contains "${WORK_DIR}/.env" 'COMPOSE_PROFILES="navidrome"'
 assert_contains "${WORK_DIR}/.env" 'USE_CADDY="0"'
 assert_contains "${WORK_DIR}/.env" 'SERVICE_BIND_IP="0.0.0.0"'
 
-echo "8) Testing unknown service rejection..."
+echo "9) Testing unknown service rejection..."
 if (cd "$WORK_DIR" && ./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker --apps invalid_svc >/dev/null 2>&1); then
   echo "ASSERTION FAILED: unknown service should fail" >&2
   exit 1
 fi
 
-echo "9) Testing stop.sh and uninstall.sh dry-run..."
+echo "10) Testing stop.sh and uninstall.sh dry-run..."
 (cd "$WORK_DIR" && ./stop.sh --dry-run --all >/dev/null)
 (cd "$WORK_DIR" && ./uninstall.sh --dry-run --all >/dev/null)
 

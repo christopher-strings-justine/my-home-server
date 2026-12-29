@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""Archinstall-style split-pane curses TUI (1/4 left categories, 3/4 right submenu)."""
+"""Archinstall-style split-pane curses TUI (1/4 left categories, 3/4 right submenu)
+with reactive dependent linking and in-TUI execution of Tailscale, Rclone, QR, and Install.
+"""
 
 from __future__ import annotations
 
 import argparse
 import curses
 import json
+import subprocess
 import sys
 import urllib.parse
 import urllib.request
 from typing import Any
 
-# Country code -> Continent mapping for Open-Meteo worldwide search results
 COUNTRY_TO_CONTINENT: dict[str, str] = {
     "DZ": "Africa", "AO": "Africa", "BJ": "Africa", "BW": "Africa", "BF": "Africa",
     "BI": "Africa", "CM": "Africa", "CV": "Africa", "CF": "Africa", "TD": "Africa",
@@ -58,7 +60,6 @@ COUNTRY_TO_CONTINENT: dict[str, str] = {
     "SB": "Oceania", "TO": "Oceania", "TV": "Oceania", "VU": "Oceania",
 }
 
-# Offline worldwide catalog in Continent/Country/State/City format
 OFFLINE_LOCATIONS: list[tuple[str, str, str, str]] = [
     ("Africa", "Egypt", "Cairo", "Cairo"),
     ("Africa", "Kenya", "Nairobi", "Nairobi"),
@@ -117,10 +118,10 @@ OFFLINE_LOCATIONS: list[tuple[str, str, str, str]] = [
 ]
 
 ALL_SERVICES = [
-    ("caddy", "Caddy Reverse Proxy (subdomains + Tailscale HTTPS)"),
+    ("caddy", "Caddy Reverse Proxy (local subdomains + Tailscale HTTPS)"),
     ("pihole", "Pi-hole v6 DNS Ad-Blocker (free wildcard DNS)"),
     ("jellyfin", "Jellyfin Media Server"),
-    ("navidrome", "Navidrome Music Server"),
+    ("navidrome", "Navidrome Music Server (Symfonium compatible)"),
     ("scrutiny", "Scrutiny S.M.A.R.T. Disk Health"),
     ("rclone", "Rclone Cloud Disks (Drive, Dropbox, iCloud, S3)"),
 ]
@@ -128,18 +129,89 @@ ALL_SERVICES = [
 LEFT_SECTIONS = [
     ("dashboard", "Dashboard"),
     ("services", "Services"),
-    ("local_dns", "Free Local DNS"),
+    ("local_dns", "URLs & Free DNS"),
     ("network", "Network & Ports"),
     ("glance_widgets", "Glance Widgets"),
     ("paths", "Media & Paths"),
     ("tailscale", "Tailscale VPN"),
+    ("rclone_cloud", "Rclone Cloud Auth"),
     ("lazydocker", "LazyDocker TUI"),
     ("credentials", "Credentials"),
-    ("qr_codes", "QR Code Logins"),
+    ("qr_codes", "Phone & QR Connect"),
     ("action_install", "Install & Start"),
     ("action_dry", "Dry-run (.env)"),
     ("action_quit", "Quit"),
 ]
+
+
+def parse_csv(val: str) -> list[str]:
+    return [x.strip() for x in val.split(",") if x.strip()]
+
+
+def toggle_csv(val: str, item: str) -> str:
+    items = parse_csv(val)
+    if item in items:
+        items = [x for x in items if x != item]
+    else:
+        items.append(item)
+    return ",".join(items)
+
+
+def recompute_dependents(state: dict[str, Any]) -> None:
+    """Propagate every setting change immediately to all dependent values & URLs."""
+    svcs = parse_csv(state.get("APPS_LIST", ""))
+    use_caddy = "1" if "caddy" in svcs else "0"
+    state["USE_CADDY"] = use_caddy
+
+    ts_on = state.get("TAILSCALE_MODE") == "enable"
+    ts_ip = state.get("TAILSCALE_IP", "").strip()
+    ts_dns = state.get("TAILSCALE_DNS", "").strip()
+    lan_ip = state.get("LAN_IP", state.get("HOST_IP", "127.0.0.1")).strip()
+    state["LAN_IP"] = lan_ip
+
+    if ts_on and ts_ip:
+        state["HOST_IP"] = ts_ip
+    elif not ts_on and ts_ip and state.get("HOST_IP") == ts_ip and lan_ip:
+        state["HOST_IP"] = lan_ip
+
+    ts_serve_on = ts_on and (state.get("TAILSCALE_SERVE_MODE") == "enable")
+    state["TAILSCALE_SERVE_ENABLED"] = "1" if ts_serve_on else "0"
+
+    url_mode = state.get("URL_MODE", "direct")
+    domain = state.get("HOMELAB_DOMAIN", "localhost")
+    host_ip = state.get("HOST_IP", "127.0.0.1")
+
+    if use_caddy == "1" and url_mode == "custom-dns" and domain != "localhost":
+        state["SERVICE_BIND_IP"] = "127.0.0.1"
+    else:
+        state["SERVICE_BIND_IP"] = "0.0.0.0"
+
+    def eff_url(sub: str, port: str, path: str = "") -> str:
+        if url_mode == "custom-dns" and use_caddy == "1" and domain != "localhost":
+            return f"http://{sub}.{domain}{path}"
+        if ts_serve_on and ts_dns:
+            return f"https://{ts_dns}:{port}{path}"
+        return f"http://{host_ip}:{port}{path}"
+
+    dash = state.get("DASHBOARD", "glance")
+    dash_ports = {
+        "glance": state.get("GLANCE_PORT", "3000"),
+        "homarr": state.get("HOMARR_PORT", "7575"),
+        "homer": state.get("HOMER_PORT", "8085"),
+    }
+    if dash in dash_ports:
+        if ts_serve_on and use_caddy == "1" and ts_dns:
+            state["_DASH_URL"] = f"https://{ts_dns}"
+        else:
+            state["_DASH_URL"] = eff_url("home", dash_ports[dash])
+    else:
+        state["_DASH_URL"] = "(none)"
+
+    state["_JELLYFIN_URL"] = eff_url("jellyfin", state.get("JELLYFIN_PORT", "8096"))
+    state["_NAVIDROME_URL"] = eff_url("navidrome", state.get("NAVIDROME_PORT", "4533"))
+    state["_PIHOLE_URL"] = eff_url("pihole", state.get("PIHOLE_PORT", "8080"), "/admin")
+    state["_RCLONE_URL"] = eff_url("cloud", state.get("RCLONE_PORT", "5572"))
+    state["_SCRUTINY_URL"] = eff_url("scrutiny", state.get("SCRUTINY_PORT", "8086"))
 
 
 def format_location_path(cont: str, country: str, state: str, city: str) -> str:
@@ -148,21 +220,17 @@ def format_location_path(cont: str, country: str, state: str, city: str) -> str:
 
 
 def continent_from_tz_or_cc(timezone_str: str, country_code: str) -> str:
+    if country_code.upper() in COUNTRY_TO_CONTINENT:
+        return COUNTRY_TO_CONTINENT[country_code.upper()]
     if timezone_str and "/" in timezone_str:
         prefix = timezone_str.split("/", 1)[0]
         mapping = {
-            "Africa": "Africa",
-            "Asia": "Asia",
-            "Europe": "Europe",
-            "Australia": "Oceania",
-            "Pacific": "Oceania",
-            "America": "North America",
+            "Africa": "Africa", "Asia": "Asia", "Europe": "Europe",
+            "Australia": "Oceania", "Pacific": "Oceania", "America": "North America",
         }
-        if country_code.upper() in COUNTRY_TO_CONTINENT:
-            return COUNTRY_TO_CONTINENT[country_code.upper()]
         if prefix in mapping:
             return mapping[prefix]
-    return COUNTRY_TO_CONTINENT.get(country_code.upper(), "World")
+    return "World"
 
 
 def search_locations_worldwide(query: str) -> list[dict[str, str]]:
@@ -204,19 +272,6 @@ def search_locations_worldwide(query: str) -> list[dict[str, str]]:
             pass
 
     return results
-
-
-def parse_csv(val: str) -> list[str]:
-    return [x.strip() for x in val.split(",") if x.strip()]
-
-
-def toggle_csv(val: str, item: str) -> str:
-    items = parse_csv(val)
-    if item in items:
-        items = [x for x in items if x != item]
-    else:
-        items.append(item)
-    return ",".join(items)
 
 
 def modal_input(stdscr: Any, title: str, initial: str = "", secret: bool = False) -> str | None:
@@ -268,7 +323,6 @@ def modal_input(stdscr: Any, title: str, initial: str = "", secret: bool = False
 
 
 def location_picker_modal(stdscr: Any, current_label: str, current_query: str) -> tuple[str, str] | None:
-    """Worldwide Continent/Country/State/City browser + live search modal."""
     search_query = ""
     entries = search_locations_worldwide("")
     idx = 0
@@ -341,16 +395,42 @@ def location_picker_modal(stdscr: Any, current_label: str, current_query: str) -
             return chosen["label"], chosen["glance_query"]
 
 
+def run_in_tui_shell(stdscr: Any, state_file: str, state: dict[str, Any], install_script: str, action: str) -> str:
+    """Suspend curses, execute install.sh --internal-action, reload updated state, and prompt to return or exit."""
+    with open(state_file, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2)
+
+    curses.def_prog_mode()
+    curses.endwin()
+    try:
+        subprocess.run(
+            ["bash", install_script, "--internal-action", action, "--state-file", state_file],
+            check=False,
+        )
+        ans = input("\n[Enter] Return to TUI  |  [q] Finish & Exit: ").strip().lower()
+    finally:
+        curses.reset_prog_mode()
+        stdscr.refresh()
+
+    with open(state_file, "r", encoding="utf-8") as f:
+        updated = json.load(f)
+    state.clear()
+    state.update(updated)
+    recompute_dependents(state)
+    return ans
+
+
 def build_right_items(sec_id: str, state: dict[str, Any]) -> list[tuple[str, str]]:
-    """Return list of (action_key, display_text) for the currently highlighted left section."""
     svcs = parse_csv(state["APPS_LIST"])
     if sec_id == "dashboard":
         cur = state["DASHBOARD"]
         return [
-            ("dash:glance", f"{'(*)' if cur == 'glance' else '( )'} glance  - 3-col Home (Hot News, Jellyfin Videos, Navidrome Music)"),
+            ("dash:glance", f"{'(*)' if cur == 'glance' else '( )'} glance  - 3-col Home (Hot News, Jellyfin, Navidrome, Self-Hosted)"),
             ("dash:homarr", f"{'(*)' if cur == 'homarr' else '( )'} homarr  - ghcr.io/homarr-labs/homarr"),
             ("dash:homer", f"{'(*)' if cur == 'homer' else '( )'} homer   - b4bz/homer"),
             ("dash:none", f"{'(*)' if cur == 'none' else '( )'} none    - headless services only"),
+            ("info", ""),
+            ("info", f"Live Dashboard URL : {state.get('_DASH_URL', '')}"),
         ]
     if sec_id == "services":
         rows = [
@@ -359,32 +439,38 @@ def build_right_items(sec_id: str, state: dict[str, Any]) -> list[tuple[str, str
         ]
         rows.append(("svc_all", ">> Select ALL services"))
         rows.append(("svc_none", ">> Clear ALL services"))
+        rows.append(("info", f"Effective Bind IP  : {state.get('SERVICE_BIND_IP', '0.0.0.0')} | Caddy: {state.get('USE_CADDY', '0')}"))
         return rows
     if sec_id == "local_dns":
         dom = state["HOMELAB_DOMAIN"]
+        um = state.get("URL_MODE", "direct")
         hm = state["WRITE_HOSTS_MODE"]
         hm_label = "yes (/etc/hosts)" if hm == "enable" else ("no" if hm == "skip" else "prompt if needed")
         return [
-            ("dns:home.arpa", f"{'(*)' if dom == 'home.arpa' else '( )'} home.arpa      (RFC 8375 free local DNS - recommended)"),
-            ("dns:mylab.lan", f"{'(*)' if dom == 'mylab.lan' else '( )'} mylab.lan      (LAN local domain)"),
-            ("dns:homelab.local", f"{'(*)' if dom == 'homelab.local' else '( )'} homelab.local  (mDNS local domain)"),
+            ("um_direct", f"{'(*)' if um == 'direct' else '( )'} URL Mode: direct     (IP:port / Tailscale HTTPS - works everywhere, no DNS setup)"),
+            ("um_dns", f"{'(*)' if um == 'custom-dns' else '( )'} URL Mode: custom-dns (*.{dom} via Caddy; requires router/client Pi-hole DNS)"),
+            ("dns:home.arpa", f"{'(*)' if dom == 'home.arpa' else '( )'} Domain: home.arpa     (RFC 8375 free local DNS)"),
+            ("dns:mylab.lan", f"{'(*)' if dom == 'mylab.lan' else '( )'} Domain: mylab.lan"),
+            ("dns:homelab.local", f"{'(*)' if dom == 'homelab.local' else '( )'} Domain: homelab.local"),
             ("dns_custom", f"Custom any-name domain  (current: {dom})"),
-            ("dns:localhost", f"{'(*)' if dom == 'localhost' else '( )'} localhost      (disable custom domain)"),
-            ("dns_hosts", f"/etc/hosts fallback when Pi-hole is off : {hm_label}"),
+            ("dns:localhost", f"{'(*)' if dom == 'localhost' else '( )'} Domain: localhost"),
+            ("dns_hosts", f"/etc/hosts fallback (when Pi-hole off): {hm_label}"),
+            ("info", f"Live Jellyfin Link : {state.get('_JELLYFIN_URL', '')}"),
+            ("info", f"Live Navidrome Link: {state.get('_NAVIDROME_URL', '')}"),
         ]
     if sec_id == "network":
         return [
             ("net_host_ip", f"Host IP           : {state['HOST_IP']}"),
             ("net_subnet", f"homelab_net CIDR  : {state['HOMELAB_SUBNET']}"),
-            ("net_glance_port", f"Glance Port       : {state['GLANCE_PORT']}"),
+            ("net_glance_port", f"Glance Port       : {state['GLANCE_PORT']}  -> {state.get('_DASH_URL', '')}"),
             ("net_caddy_http", f"Caddy HTTP Port   : {state['CADDY_HTTP_PORT']}"),
             ("net_caddy_https", f"Caddy HTTPS Port  : {state['CADDY_HTTPS_PORT']}"),
-            ("net_pihole_port", f"Pi-hole Web Port  : {state['PIHOLE_PORT']}"),
+            ("net_pihole_port", f"Pi-hole Web Port  : {state['PIHOLE_PORT']}  -> {state.get('_PIHOLE_URL', '')}"),
             ("net_pihole_dns", f"Pi-hole DNS Port  : {state['PIHOLE_DNS_PORT']}"),
-            ("net_jellyfin", f"Jellyfin Port     : {state['JELLYFIN_PORT']}"),
-            ("net_navidrome", f"Navidrome Port    : {state['NAVIDROME_PORT']}"),
-            ("net_rclone", f"Rclone WebUI Port : {state['RCLONE_PORT']}"),
-            ("net_scrutiny", f"Scrutiny Port     : {state['SCRUTINY_PORT']}"),
+            ("net_jellyfin", f"Jellyfin Port     : {state['JELLYFIN_PORT']}  -> {state.get('_JELLYFIN_URL', '')}"),
+            ("net_navidrome", f"Navidrome Port    : {state['NAVIDROME_PORT']}  -> {state.get('_NAVIDROME_URL', '')}"),
+            ("net_rclone", f"Rclone WebUI Port : {state['RCLONE_PORT']}  -> {state.get('_RCLONE_URL', '')}"),
+            ("net_scrutiny", f"Scrutiny Port     : {state['SCRUTINY_PORT']}  -> {state.get('_SCRUTINY_URL', '')}"),
         ]
     if sec_id == "glance_widgets":
         jf_status = "configured" if state["JELLYFIN_API_KEY"] else "unset"
@@ -396,7 +482,7 @@ def build_right_items(sec_id: str, state: dict[str, Any]) -> list[tuple[str, str
             ("gw_clock", f"Clock Time Format (24h / 12h)       : {state['GLANCE_HOUR_FORMAT']}"),
             ("gw_cal", f"Calendar Week Starts (monday/sunday): {state['GLANCE_FIRST_DAY']}"),
             ("gw_news", f"Hot News Preset / Custom RSS URL    : {state['GLANCE_NEWS_FEEDS']}"),
-            ("gw_reddit", f"Reddit Communities                  : {state['GLANCE_SUBREDDITS']}"),
+            ("gw_comm", f"Community Feeds (selfh+dev/dev/URL) : {state.get('GLANCE_COMMUNITY_FEEDS', 'selfh+dev')}"),
             ("gw_jf", f"Jellyfin Videos API Key             : {jf_status}"),
             ("gw_nd", f"Navidrome Music Login (Market slot) : {nd_status}"),
         ]
@@ -412,11 +498,23 @@ def build_right_items(sec_id: str, state: dict[str, Any]) -> list[tuple[str, str
         ]
     if sec_id == "tailscale":
         return [
-            ("ts_toggle", f"Tailscale Host VPN     : {state['TAILSCALE_MODE']}"),
+            ("ts_toggle", f"Tailscale Host VPN     : {state['TAILSCALE_MODE']} (toggling updates Host IP & URLs)"),
             ("ts_qr", f"Login with QR (--qr)   : {'enabled' if state['TAILSCALE_USE_QR'] == '1' else 'disabled'}"),
             ("ts_ssh", f"Tailscale SSH (--ssh)  : {'enabled' if state['TAILSCALE_SSH'] == '1' else 'disabled'}"),
             ("ts_key", f"Tailscale Auth Key     : {'set' if state['TAILSCALE_AUTHKEY'] else 'none'}"),
-            ("ts_serve", f"Tailscale HTTPS Serve  : {state['TAILSCALE_SERVE_MODE']}"),
+            ("ts_serve", f"Tailscale HTTPS Serve  : {state['TAILSCALE_SERVE_MODE']} (links HTTPS to services)"),
+            ("act_tailscale", "==> Connect / Refresh Tailscale Now (runs tailscale up inside TUI)"),
+            ("info", f"Detected Tailscale IP  : {state.get('TAILSCALE_IP') or 'not connected yet'}"),
+            ("info", f"Detected MagicDNS      : {state.get('TAILSCALE_DNS') or 'not connected yet'}"),
+            ("info", f"Linked Host IP / URL   : {state['HOST_IP']} -> {state.get('_DASH_URL', '')}"),
+        ]
+    if sec_id == "rclone_cloud":
+        return [
+            ("act_rclone", "==> Authenticate / Mount Cloud Remotes Now (Google Drive, Dropbox, iCloud, S3)"),
+            ("path_cloud", f"Shared Cloud Dir       : {state['CLOUD_DATA_DIR']} (/cloud inside Jellyfin & Navidrome)"),
+            ("cred_rc_user", f"Rclone WebUI User      : {state['RCLONE_USER']}"),
+            ("cred_rc_pass", f"Rclone WebUI Pass      : {'custom set' if state['RCLONE_PASS'] else 'auto-generated'}"),
+            ("info", f"Rclone WebUI URL       : {state.get('_RCLONE_URL', '')}"),
         ]
     if sec_id == "lazydocker":
         return [
@@ -433,13 +531,19 @@ def build_right_items(sec_id: str, state: dict[str, Any]) -> list[tuple[str, str
         ]
     if sec_id == "qr_codes":
         return [
-            ("qr_toggle", f"[{'x' if state['QR_LOGIN_ENABLED'] == '1' else ' '}] Show QR login & service access codes in terminal"),
+            ("qr_toggle", f"[{'x' if state['QR_LOGIN_ENABLED'] == '1' else ' '}] Auto-show Homelab Hub / Tailscale QR after install"),
+            ("act_qr", "==> Show Phone Connect QR & Mobile App Endpoints Now (Tailscale / Dashboard / Symfonium)"),
+            ("info", f"Phone Hub QR Target    : {state.get('_DASH_URL', '')}"),
+            ("info", f"Symfonium (Navidrome)  : {state.get('_NAVIDROME_URL', '')}"),
+            ("info", f"Jellyfin App Server    : {state.get('_JELLYFIN_URL', '')}"),
         ]
     if sec_id == "action_install":
         return [
             ("do_install", f"==> Install & Start ({state['DASHBOARD']} + {state['APPS_LIST'] or 'none'})"),
-            ("info", f"    Free DNS: {state['HOMELAB_DOMAIN']} | Host IP: {state['HOST_IP']}"),
-            ("info", "    Unselected homelab containers stopped; your other containers untouched."),
+            ("info", f"    URL Mode: {state.get('URL_MODE', 'direct')} | Host IP: {state['HOST_IP']}"),
+            ("info", f"    Dashboard: {state.get('_DASH_URL', '')} | Jellyfin: {state.get('_JELLYFIN_URL', '')}"),
+            ("info", f"    Symfonium/Navidrome: {state.get('_NAVIDROME_URL', '')}"),
+            ("info", "    Runs inside TUI; you can return to TUI afterward or exit."),
         ]
     if sec_id == "action_dry":
         return [
@@ -448,7 +552,7 @@ def build_right_items(sec_id: str, state: dict[str, Any]) -> list[tuple[str, str
     return [("do_quit", "==> Exit installer without modifying anything")]
 
 
-def run_tui(stdscr: Any, state: dict[str, Any]) -> dict[str, Any]:
+def run_tui(stdscr: Any, state: dict[str, Any], state_file: str, install_script: str) -> dict[str, Any]:
     curses.curs_set(0)
     if curses.has_colors():
         curses.start_color()
@@ -457,23 +561,23 @@ def run_tui(stdscr: Any, state: dict[str, Any]) -> dict[str, Any]:
         curses.init_pair(2, curses.COLOR_MAGENTA, -1)
         curses.init_pair(3, curses.COLOR_GREEN, -1)
     stdscr.keypad(True)
+    recompute_dependents(state)
 
     left_idx = 0
     right_idx = 0
-    focus = "left"  # left | right
+    focus = "left"
 
     while True:
+        recompute_dependents(state)
         max_y, max_x = stdscr.getmaxyx()
         left_w = max(22, min(34, max_x // 4))
         right_w = max(30, max_x - left_w)
-        body_h = max(10, max_y - 4)
+        body_h = max(12, max_y - 4)
 
         stdscr.erase()
-        # Top header
         stdscr.addnstr(0, 1, "my-home-server Setup (archinstall split TUI)", max_x - 2, curses.A_BOLD | (curses.color_pair(2) if curses.has_colors() else 0))
-        stdscr.addnstr(1, 1, f"Profile: {state['DASHBOARD']} | Apps: {state['APPS_LIST'] or 'none'} | DNS: {state['HOMELAB_DOMAIN']} | Weather: {state.get('GLANCE_WEATHER_LABEL') or state['GLANCE_WEATHER_LOCATION']}", max_x - 2, curses.A_DIM)
+        stdscr.addnstr(1, 1, f"Dash: {state['DASHBOARD']} ({state.get('_DASH_URL','')}) | Apps: {state['APPS_LIST'] or 'none'} | Mode: {state.get('URL_MODE','direct')}", max_x - 2, curses.A_DIM)
 
-        # Draw Left Pane (1/4)
         left_win = stdscr.derwin(body_h, left_w, 2, 0)
         left_win.box()
         left_win.addnstr(0, 2, " Menu ", left_w - 4, curses.A_BOLD | (curses.color_pair(1) if focus == "left" and curses.has_colors() else 0))
@@ -485,7 +589,6 @@ def run_tui(stdscr: Any, state: dict[str, Any]) -> dict[str, Any]:
                 attr = curses.A_BOLD | (curses.color_pair(1) if curses.has_colors() else 0)
             left_win.addnstr(i + 1, 1, f" {title}".ljust(left_w - 2), left_w - 2, attr)
 
-        # Draw Right Pane (3/4)
         sec_id, sec_title = LEFT_SECTIONS[left_idx]
         right_items = build_right_items(sec_id, state)
         if right_idx >= len(right_items):
@@ -494,14 +597,13 @@ def run_tui(stdscr: Any, state: dict[str, Any]) -> dict[str, Any]:
         right_win = stdscr.derwin(body_h, right_w, 2, left_w)
         right_win.box()
         right_win.addnstr(0, 2, f" {sec_title} ", right_w - 4, curses.A_BOLD | (curses.color_pair(3) if focus == "right" and curses.has_colors() else 0))
-        for i, (_, text) in enumerate(right_items):
+        for i, (key, text) in enumerate(right_items):
             if i + 2 >= body_h:
                 break
-            attr = curses.A_REVERSE if (focus == "right" and i == right_idx) else curses.A_NORMAL
+            attr = curses.A_DIM if key == "info" else (curses.A_REVERSE if (focus == "right" and i == right_idx) else curses.A_NORMAL)
             right_win.addnstr(i + 1, 2, text.ljust(right_w - 4), right_w - 4, attr)
 
-        # Footer
-        stdscr.addnstr(max_y - 1, 1, "Up/Down: Move | Enter/Right/Tab: Select Pane/Edit | Space: Toggle | Left/Esc: Back | q: Quit", max_x - 2, curses.A_DIM)
+        stdscr.addnstr(max_y - 1, 1, "Up/Down: Move | Enter/Right/Tab: Select/Run | Space: Toggle | Left/Esc: Back | q: Quit", max_x - 2, curses.A_DIM)
         stdscr.refresh()
 
         ch = stdscr.get_wch()
@@ -521,20 +623,24 @@ def run_tui(stdscr: Any, state: dict[str, Any]) -> dict[str, Any]:
                 right_idx = 0
             elif ch in ("\n", "\r", curses.KEY_ENTER):
                 if sec_id == "action_install":
-                    state["_ACTION"] = "install"
-                    return state
-                if sec_id == "action_dry":
+                    if install_script:
+                        if run_in_tui_shell(stdscr, state_file, state, install_script, "install") == "q":
+                            state["_ACTION"] = "done"
+                            return state
+                    else:
+                        state["_ACTION"] = "install"
+                        return state
+                elif sec_id == "action_dry":
                     state["_ACTION"] = "dry"
                     return state
-                if sec_id == "action_quit":
+                elif sec_id == "action_quit":
                     state["_ACTION"] = "quit"
                     return state
-                focus = "right"
-                right_idx = 0
+                else:
+                    focus = "right"
+                    right_idx = 0
         else:
-            if ch in (curses.KEY_LEFT, "h", "\x1b"):
-                focus = "left"
-            elif ch == "\t":
+            if ch in (curses.KEY_LEFT, "h", "\x1b", "\t"):
                 focus = "left"
             elif ch in (curses.KEY_UP, "k"):
                 right_idx = (right_idx - 1) % max(1, len(right_items))
@@ -542,6 +648,8 @@ def run_tui(stdscr: Any, state: dict[str, Any]) -> dict[str, Any]:
                 right_idx = (right_idx + 1) % max(1, len(right_items))
             elif ch in ("\n", "\r", curses.KEY_ENTER, " ") and right_items:
                 act, _ = right_items[right_idx]
+                if act == "info":
+                    continue
                 if act.startswith("dash:"):
                     state["DASHBOARD"] = act.split(":", 1)[1]
                 elif act.startswith("svc:"):
@@ -550,6 +658,10 @@ def run_tui(stdscr: Any, state: dict[str, Any]) -> dict[str, Any]:
                     state["APPS_LIST"] = ",".join(k for k, _ in ALL_SERVICES)
                 elif act == "svc_none":
                     state["APPS_LIST"] = ""
+                elif act == "um_direct":
+                    state["URL_MODE"] = "direct"
+                elif act == "um_dns":
+                    state["URL_MODE"] = "custom-dns"
                 elif act.startswith("dns:"):
                     state["HOMELAB_DOMAIN"] = act.split(":", 1)[1]
                     state["DOMAIN_EXPLICIT"] = "1"
@@ -564,6 +676,7 @@ def run_tui(stdscr: Any, state: dict[str, Any]) -> dict[str, Any]:
                     val = modal_input(stdscr, "Host IP", state["HOST_IP"])
                     if val is not None and val.strip():
                         state["HOST_IP"] = val.strip()
+                        state["LAN_IP"] = val.strip()
                 elif act == "net_subnet":
                     val = modal_input(stdscr, "homelab_net CIDR Subnet", state["HOMELAB_SUBNET"])
                     if val is not None and val.strip():
@@ -623,10 +736,15 @@ def run_tui(stdscr: Any, state: dict[str, Any]) -> dict[str, Any]:
                         val = modal_input(stdscr, "Hot News preset (world+tech/tech/world) or RSS URL", cur_n)
                         if val is not None and val.strip():
                             state["GLANCE_NEWS_FEEDS"] = val.strip()
-                elif act == "gw_reddit":
-                    val = modal_input(stdscr, "Comma-separated Reddit subreddits", state["GLANCE_SUBREDDITS"])
-                    if val is not None and val.strip():
-                        state["GLANCE_SUBREDDITS"] = val.strip()
+                elif act == "gw_comm":
+                    presets = ["selfh+dev", "dev"]
+                    cur_c = state.get("GLANCE_COMMUNITY_FEEDS", "selfh+dev")
+                    if ch == " " and cur_c in presets:
+                        state["GLANCE_COMMUNITY_FEEDS"] = presets[(presets.index(cur_c) + 1) % len(presets)]
+                    else:
+                        val = modal_input(stdscr, "Community Feeds (selfh+dev / dev / custom RSS URL)", cur_c)
+                        if val is not None and val.strip():
+                            state["GLANCE_COMMUNITY_FEEDS"] = val.strip()
                 elif act in ("gw_jf", "cred_jf_key"):
                     val = modal_input(stdscr, "Jellyfin API Key", state["JELLYFIN_API_KEY"], secret=True)
                     if val is not None:
@@ -681,6 +799,12 @@ def run_tui(stdscr: Any, state: dict[str, Any]) -> dict[str, Any]:
                         state["TAILSCALE_AUTHKEY"] = val.strip()
                 elif act == "ts_serve":
                     state["TAILSCALE_SERVE_MODE"] = "skip" if state["TAILSCALE_SERVE_MODE"] == "enable" else "enable"
+                elif act == "act_tailscale" and install_script:
+                    run_in_tui_shell(stdscr, state_file, state, install_script, "tailscale")
+                elif act == "act_rclone" and install_script:
+                    run_in_tui_shell(stdscr, state_file, state, install_script, "rclone")
+                elif act == "act_qr" and install_script:
+                    run_in_tui_shell(stdscr, state_file, state, install_script, "qr")
                 elif act == "ld_toggle":
                     state["LAZYDOCKER_MODE"] = "skip" if state["LAZYDOCKER_MODE"] == "enable" else "enable"
                 elif act == "cred_pihole":
@@ -706,8 +830,13 @@ def run_tui(stdscr: Any, state: dict[str, Any]) -> dict[str, Any]:
                 elif act == "qr_toggle":
                     state["QR_LOGIN_ENABLED"] = "0" if state["QR_LOGIN_ENABLED"] == "1" else "1"
                 elif act == "do_install":
-                    state["_ACTION"] = "install"
-                    return state
+                    if install_script:
+                        if run_in_tui_shell(stdscr, state_file, state, install_script, "install") == "q":
+                            state["_ACTION"] = "done"
+                            return state
+                    else:
+                        state["_ACTION"] = "install"
+                        return state
                 elif act == "do_dry":
                     state["_ACTION"] = "dry"
                     return state
@@ -719,23 +848,37 @@ def run_tui(stdscr: Any, state: dict[str, Any]) -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="archinstall split-pane TUI")
     parser.add_argument("--state-file", required=True, help="JSON state input/output file")
+    parser.add_argument("--install-script", default="", help="Path to install.sh for in-TUI actions")
     parser.add_argument("--self-test", action="store_true", help="Run non-TTY internal validation")
     args = parser.parse_args()
 
     with open(args.state_file, "r", encoding="utf-8") as f:
         state = json.load(f)
 
+    recompute_dependents(state)
+
     if args.self_test:
         offline = search_locations_worldwide("Bengaluru")
         assert any("Asia/India/Karnataka/Bengaluru" in r["label"] for r in offline)
         assert format_location_path("Asia", "Japan", "Tokyo", "Tokyo") == "Asia/Japan/Tokyo/Tokyo"
+        state_copy = dict(state)
+        state_copy["TAILSCALE_MODE"] = "enable"
+        state_copy["TAILSCALE_IP"] = "100.99.88.77"
+        state_copy["TAILSCALE_DNS"] = "node.ts.net"
+        state_copy["TAILSCALE_SERVE_MODE"] = "enable"
+        recompute_dependents(state_copy)
+        assert state_copy["HOST_IP"] == "100.99.88.77"
+        assert state_copy["_NAVIDROME_URL"] == "https://node.ts.net:4533"
+        state_copy["TAILSCALE_MODE"] = "skip"
+        recompute_dependents(state_copy)
+        assert state_copy["HOST_IP"] == state["HOST_IP"]
         items = build_right_items("glance_widgets", state)
         assert any(k == "gw_clock" for k, _ in items)
         assert any(k == "gw_cal" for k, _ in items)
         print("tui.py self-test OK")
         return 0
 
-    updated = curses.wrapper(run_tui, state)
+    updated = curses.wrapper(run_tui, state, args.state_file, args.install_script)
     with open(args.state_file, "w", encoding="utf-8") as f:
         json.dump(updated, f, indent=2)
     return 0

@@ -416,16 +416,18 @@ print_service_qr_codes() {
     local profiles="${COMPOSE_PROFILES:-}"
     local host_ip="${HOST_IP:-127.0.0.1}"
     local domain="${HOMELAB_DOMAIN:-localhost}"
+    local url_mode="${URL_MODE:-direct}"
     local use_caddy="${USE_CADDY:-0}"
     local ts_dns="${TAILSCALE_DNS:-}"
+    local ts_serve="${TAILSCALE_SERVE_ENABLED:-0}"
 
     svc_qr_url() {
       local sub="$1"
       local port="$2"
       local path="${3:-}"
-      if [[ "$use_caddy" == "1" && "$domain" != "localhost" ]]; then
+      if [[ "$url_mode" == "custom-dns" && "$use_caddy" == "1" && "$domain" != "localhost" ]]; then
         printf 'http://%s.%s%s' "$sub" "$domain" "$path"
-      elif [[ -n "$ts_dns" && "$use_caddy" == "1" ]]; then
+      elif [[ "$ts_serve" == "1" && -n "$ts_dns" ]]; then
         printf 'https://%s:%s%s' "$ts_dns" "$port" "$path"
       else
         printf 'http://%s:%s%s' "$host_ip" "$port" "$path"
@@ -433,32 +435,26 @@ print_service_qr_codes() {
     }
 
     echo ""
-    echo "=== QR Login & Service Access Codes ==="
-    if [[ -n "$ts_dns" && "$use_caddy" == "1" ]]; then
-      print_qr_code "Tailscale HTTPS Control Center" "https://${ts_dns}"
-    fi
-    if [[ ",${profiles}," == *",glance,"* ]]; then
+    echo "=== Phone Connect QR (Homelab Hub) ==="
+    if [[ "$ts_serve" == "1" && -n "$ts_dns" && "$use_caddy" == "1" ]]; then
+      print_qr_code "Tailscale HTTPS Homelab Dashboard" "https://${ts_dns}"
+    elif [[ ",${profiles}," == *",glance,"* ]]; then
       print_qr_code "Glance Dashboard" "$(svc_qr_url "home" "${GLANCE_PORT:-3000}")"
     elif [[ ",${profiles}," == *",homarr,"* ]]; then
       print_qr_code "Homarr Dashboard" "$(svc_qr_url "home" "${HOMARR_PORT:-7575}")"
     elif [[ ",${profiles}," == *",homer,"* ]]; then
       print_qr_code "Homer Dashboard" "$(svc_qr_url "home" "${HOMER_PORT:-8085}")"
+    else
+      echo "No dashboard profile enabled; use the reachable server URLs below."
     fi
-    if [[ ",${profiles}," == *",pihole,"* ]]; then
-      print_qr_code "Pi-hole Admin Login" "$(svc_qr_url "pihole" "${PIHOLE_PORT:-8080}" "/admin")"
-    fi
-    if [[ ",${profiles}," == *",jellyfin,"* ]]; then
-      print_qr_code "Jellyfin Login / Quick Connect" "$(svc_qr_url "jellyfin" "${JELLYFIN_PORT:-8096}")"
-    fi
-    if [[ ",${profiles}," == *",navidrome,"* ]]; then
-      print_qr_code "Navidrome Music Login" "$(svc_qr_url "navidrome" "${NAVIDROME_PORT:-4533}")"
-    fi
-    if [[ ",${profiles}," == *",rclone,"* ]]; then
-      print_qr_code "Rclone Cloud WebUI Login (user: ${RCLONE_USER:-admin})" "$(svc_qr_url "cloud" "${RCLONE_PORT:-5572}")"
-    fi
-    if [[ ",${profiles}," == *",scrutiny,"* ]]; then
-      print_qr_code "Scrutiny Disk Telemetry" "$(svc_qr_url "scrutiny" "${SCRUTINY_PORT:-8086}")"
-    fi
+
+    echo ""
+    echo "=== Phone / App Connection URLs (Symfonium, Jellyfin, Browser) ==="
+    if [[ ",${profiles}," == *",jellyfin,"* ]]; then echo "  Jellyfin : $(svc_qr_url "jellyfin" "${JELLYFIN_PORT:-8096}")"; fi
+    if [[ ",${profiles}," == *",navidrome,"* ]]; then echo "  Symfonium / Navidrome : $(svc_qr_url "navidrome" "${NAVIDROME_PORT:-4533}")"; fi
+    if [[ ",${profiles}," == *",pihole,"* ]]; then echo "  Pi-hole Admin : $(svc_qr_url "pihole" "${PIHOLE_PORT:-8080}" "/admin")"; fi
+    if [[ ",${profiles}," == *",rclone,"* ]]; then echo "  Rclone Cloud WebUI : $(svc_qr_url "cloud" "${RCLONE_PORT:-5572}") (user: ${RCLONE_USER:-admin})"; fi
+    if [[ ",${profiles}," == *",scrutiny,"* ]]; then echo "  Scrutiny SMART : $(svc_qr_url "scrutiny" "${SCRUTINY_PORT:-8086}")"; fi
   )
 }
 

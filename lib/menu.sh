@@ -31,7 +31,7 @@ toggle_service() {
 menu_dashboard() {
   echo ""
   echo "=== 1) Select Dashboard ==="
-  echo "  1) glance  (3-column Home: Hot News, Jellyfin Videos, Navidrome Music, Weather) [default]"
+  echo "  1) glance  (3-column Home: Hot News, Jellyfin Videos, Navidrome Music, Self-Hosted) [default]"
   echo "  2) homarr  (ghcr.io/homarr-labs/homarr)"
   echo "  3) homer   (b4bz/homer)"
   echo "  4) none    (headless services only)"
@@ -55,7 +55,7 @@ menu_services() {
       "Caddy Reverse Proxy (subdomains + Tailscale HTTPS)"
       "Pi-hole DNS Ad-Blocker (free wildcard local DNS)"
       "Jellyfin Media Server"
-      "Navidrome Music Server"
+      "Navidrome Music Server (Symfonium compatible)"
       "Scrutiny S.M.A.R.T. Disk Health"
       "Rclone Online Cloud Disks (Drive, Dropbox, iCloud, S3)"
     )
@@ -89,27 +89,27 @@ menu_local_dns() {
     [[ "$WRITE_HOSTS_MODE" == "enable" ]] && hosts_mode="yes (/etc/hosts)"
     [[ "$WRITE_HOSTS_MODE" == "skip" ]] && hosts_mode="no"
     echo ""
-    echo "=== 3) Free Local-Only DNS (No Paid Domain Required) ==="
-    echo "  Current domain: ${HOMELAB_DOMAIN}"
-    echo "  1) Preset: home.arpa       (RFC 8375 local domain - recommended)"
-    echo "  2) Preset: mylab.lan       (LAN domain)"
-    echo "  3) Preset: homelab.local   (mDNS/local domain)"
-    echo "  4) Custom any-name domain  (type anything like nas.home, box.internal)"
-    echo "  5) Disable custom DNS      (use localhost / IP:port)"
+    echo "=== 3) URL Mode & Free Local-Only DNS ==="
+    echo "  URL Mode: ${URL_MODE} (direct = IP:port/Tailscale, custom-dns = *.${HOMELAB_DOMAIN})"
+    echo "  1) URL Mode: direct        (recommended - avoids Server Not Found on browser/Symfonium)"
+    echo "  2) URL Mode: custom-dns    (uses *.${HOMELAB_DOMAIN}; requires client/router Pi-hole DNS)"
+    echo "  3) Domain Preset: home.arpa"
+    echo "  4) Domain Preset: mylab.lan"
+    echo "  5) Custom any-name domain  (current: ${HOMELAB_DOMAIN})"
     echo "  6) /etc/hosts fallback     : ${hosts_mode} (used when Pi-hole is off)"
     echo "  b) Back"
     local choice
     read -r -p "Select option: " choice
     case "${choice,,}" in
       b|"") return 0 ;;
-      1) HOMELAB_DOMAIN="home.arpa"; DOMAIN_EXPLICIT=1 ;;
-      2) HOMELAB_DOMAIN="mylab.lan"; DOMAIN_EXPLICIT=1 ;;
-      3) HOMELAB_DOMAIN="homelab.local"; DOMAIN_EXPLICIT=1 ;;
-      4)
+      1) URL_MODE="direct" ;;
+      2) URL_MODE="custom-dns" ;;
+      3) HOMELAB_DOMAIN="home.arpa"; DOMAIN_EXPLICIT=1 ;;
+      4) HOMELAB_DOMAIN="mylab.lan"; DOMAIN_EXPLICIT=1 ;;
+      5)
         HOMELAB_DOMAIN="$(prompt_with_default "Enter custom local domain" "$HOMELAB_DOMAIN")"
         DOMAIN_EXPLICIT=1
         ;;
-      5) HOMELAB_DOMAIN="localhost"; DOMAIN_EXPLICIT=1 ;;
       6)
         if prompt_yes_no "Write *.${HOMELAB_DOMAIN} entries to /etc/hosts when Pi-hole is disabled?" "Y"; then
           WRITE_HOSTS_MODE="enable"
@@ -134,7 +134,7 @@ menu_network() {
     read -r -p "Select option: " choice
     case "${choice,,}" in
       b|"") return 0 ;;
-      1) HOST_IP="$(prompt_with_default "Host LAN or Tailscale IP" "$HOST_IP")" ;;
+      1) HOST_IP="$(prompt_with_default "Host LAN or Tailscale IP" "$HOST_IP")"; LAN_IP="$HOST_IP" ;;
       2) HOMELAB_SUBNET="$(prompt_with_default "homelab_net CIDR subnet" "$HOMELAB_SUBNET")" ;;
       3)
         GLANCE_PORT="$(prompt_with_default "Glance port" "$GLANCE_PORT")"
@@ -159,18 +159,13 @@ cli_worldwide_location_search() {
   local q=""
   q="$(prompt_with_default "Search worldwide (Continent/Country/State/City or city name)" "")"
   if command -v python3 >/dev/null 2>&1; then
-    local picked=""
-    picked="$(python3 -c '
+    python3 -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import tui
-res = tui.search_locations_worldwide(sys.argv[2])[:15]
-for i, r in enumerate(res, 1):
-    sys.stderr.write(f"  {i}) {r[\"label\"]}\n")
-if not res:
-    sys.exit(0)
-' "${ROOT_DIR}/lib" "$q" 2>&1 >/dev/tty || true)"
-    printf '%s\n' "$picked"
+for i, r in enumerate(tui.search_locations_worldwide(sys.argv[2])[:15], 1):
+    print(f"  {i}) {r[\"label\"]}")
+' "${ROOT_DIR}/lib" "$q" || true
   fi
   local custom=""
   custom="$(prompt_with_default "Enter Continent/Country/State/City (or City, Country)" "$GLANCE_WEATHER_LOCATION")"
@@ -198,7 +193,7 @@ menu_glance_widgets() {
     echo "  3) Clock Time Format  : ${GLANCE_HOUR_FORMAT} (24h / 12h)"
     echo "  4) Calendar Start Day : ${GLANCE_FIRST_DAY} (monday / sunday)"
     echo "  5) Hot News Feeds     : ${GLANCE_NEWS_FEEDS} (world+tech / tech / world / custom RSS URL)"
-    echo "  6) Reddit Communities : ${GLANCE_SUBREDDITS}"
+    echo "  6) Community Feeds    : ${GLANCE_COMMUNITY_FEEDS} (selfh+dev / dev / custom RSS URL)"
     echo "  7) Jellyfin Videos    : ${jf_state} (Last Played -> Most Viewed)"
     echo "  8) Navidrome Music    : ${nd_state} (Last Played Music in Market slot)"
     echo "  b) Back"
@@ -232,7 +227,10 @@ menu_glance_widgets() {
         echo "  Presets: world+tech (BBC/NYT/Ars), tech (Ars/Verge/HN), world (BBC/Guardian/NYT), or paste https://... RSS URL"
         GLANCE_NEWS_FEEDS="$(prompt_with_default "Hot News preset or custom RSS URL" "$GLANCE_NEWS_FEEDS")"
         ;;
-      6) GLANCE_SUBREDDITS="$(prompt_with_default "Comma-separated subreddits" "$GLANCE_SUBREDDITS")" ;;
+      6)
+        echo "  Presets: selfh+dev (selfh.st/DEV/GitHub Blog), dev (DEV/GitHub/StackOverflow), or paste https://... RSS URL"
+        GLANCE_COMMUNITY_FEEDS="$(prompt_with_default "Community Feeds preset or custom RSS URL" "$GLANCE_COMMUNITY_FEEDS")"
+        ;;
       7)
         read -r -s -p "Enter Jellyfin API key (empty to skip): " JELLYFIN_API_KEY
         echo >&2
@@ -348,13 +346,15 @@ menu_credentials() {
   done
 }
 
-run_curses_split_tui() {
-  local state_file=""
-  state_file="$(mktemp)"
-
+export_state_to_json() {
+  local out_file="$1"
   MHS_DASHBOARD="$DASHBOARD" \
   MHS_APPS_LIST="$APPS_LIST" \
   MHS_HOST_IP="$HOST_IP" \
+  MHS_LAN_IP="$LAN_IP" \
+  MHS_TAILSCALE_IP="$TAILSCALE_IP" \
+  MHS_TAILSCALE_DNS="$TAILSCALE_DNS" \
+  MHS_URL_MODE="$URL_MODE" \
   MHS_HOMELAB_DOMAIN="$HOMELAB_DOMAIN" \
   MHS_DOMAIN_EXPLICIT="$DOMAIN_EXPLICIT" \
   MHS_HOMELAB_SUBNET="$HOMELAB_SUBNET" \
@@ -376,7 +376,7 @@ run_curses_split_tui() {
   MHS_GLANCE_HOUR_FORMAT="$GLANCE_HOUR_FORMAT" \
   MHS_GLANCE_FIRST_DAY="$GLANCE_FIRST_DAY" \
   MHS_GLANCE_NEWS_FEEDS="$GLANCE_NEWS_FEEDS" \
-  MHS_GLANCE_SUBREDDITS="$GLANCE_SUBREDDITS" \
+  MHS_GLANCE_COMMUNITY_FEEDS="$GLANCE_COMMUNITY_FEEDS" \
   MHS_JELLYFIN_API_KEY="$JELLYFIN_API_KEY" \
   MHS_NAVIDROME_USER="$NAVIDROME_USER" \
   MHS_NAVIDROME_PASS="$NAVIDROME_PASS" \
@@ -402,30 +402,45 @@ import json, os, sys
 prefix = "MHS_"
 data = {k[len(prefix):]: v for k, v in os.environ.items() if k.startswith(prefix)}
 with open(sys.argv[1], "w", encoding="utf-8") as f:
-    json.dump(data, f)
-' "$state_file"
+    json.dump(data, f, indent=2)
+' "$out_file"
+}
 
-  if ! python3 "${ROOT_DIR}/lib/tui.py" --state-file "$state_file"; then
-    rm -f "$state_file"
-    echo "TUI exited."
-    exit 1
-  fi
-
+load_state_from_json() {
+  local in_file="$1"
   local parsed=""
   parsed="$(python3 -c '
 import json, shlex, sys
 with open(sys.argv[1], "r", encoding="utf-8") as f:
     data = json.load(f)
 for k, v in data.items():
+    if k.startswith("_") and k != "_ACTION":
+        continue
     print(f"{k}={shlex.quote(str(v))}")
-' "$state_file")"
-  rm -f "$state_file"
+' "$in_file")"
+  eval "$parsed"
+}
+
+run_curses_split_tui() {
+  local state_file=""
+  state_file="$(mktemp)"
+  export_state_to_json "$state_file"
+
+  if ! python3 "${ROOT_DIR}/lib/tui.py" --state-file "$state_file" --install-script "${ROOT_DIR}/install.sh"; then
+    rm -f "$state_file"
+    echo "TUI exited."
+    exit 1
+  fi
 
   # shellcheck disable=SC2034
   local _ACTION="quit"
-  eval "$parsed"
+  load_state_from_json "$state_file"
+  rm -f "$state_file"
 
   case "${_ACTION:-quit}" in
+    done)
+      exit 0
+      ;;
     install)
       # shellcheck disable=SC2034
       SKIP_UP=0
@@ -470,7 +485,7 @@ run_archinstall_menu() {
     echo "=========================================================="
     printf '  1) Dashboard            : %s\n' "$DASHBOARD"
     printf '  2) Services             : %s\n' "${APPS_LIST:-none}"
-    printf '  3) Free Local DNS       : %s\n' "$HOMELAB_DOMAIN"
+    printf '  3) URLs & Free DNS      : %s (%s)\n' "$URL_MODE" "$HOMELAB_DOMAIN"
     printf '  4) Host IP & Subnet     : %s (%s)\n' "$HOST_IP" "$HOMELAB_SUBNET"
     printf '  5) Glance Widgets/Locs  : %s (%s) | Clock=%s | Cal=%s\n' \
       "${GLANCE_WEATHER_LABEL:-$GLANCE_WEATHER_LOCATION}" "$GLANCE_WEATHER_UNITS" "$GLANCE_HOUR_FORMAT" "$GLANCE_FIRST_DAY"
@@ -479,7 +494,7 @@ run_archinstall_menu() {
     printf '  7) Tailscale VPN        : %s\n' "$ts_summary"
     printf '  8) LazyDocker Host TUI  : %s\n' "$LAZYDOCKER_MODE"
     printf '  9) Credentials & Keys   : Rclone=%s | Pi-hole/Jellyfin/Navidrome\n' "$RCLONE_USER"
-    printf ' 10) QR Code Logins/Links : %s\n' "$qr_summary"
+    printf ' 10) Phone Hub QR Codes   : %s\n' "$qr_summary"
     echo "----------------------------------------------------------"
     echo "  i / 0) Install & Start selected containers"
     echo "  d)     Dry-run (generate .env & configs only, no Docker up)"

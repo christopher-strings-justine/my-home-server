@@ -104,6 +104,7 @@ Running `./install.sh` on an interactive terminal opens a native Python `curses`
 | `--skip-up` | Flag *(no value)* | Starts stack | Generate `.env` and `generated/` configs without starting containers |
 | `--dashboard` | `glance` \| `homarr` \| `homer` \| `none` | `glance` | Choose dashboard container (`none` disables dashboard) |
 | `--apps` | Comma-separated list *(or `""`)* | Interactive | Any of `caddy,pihole,jellyfin,navidrome,scrutiny,rclone` |
+| `--url-mode` | `direct` \| `custom-dns` | `direct` | `direct` uses reachable `IP:port`/Tailscale HTTPS (works out-of-the-box with browser & Symfonium); `custom-dns` uses `*.<domain>` |
 | `--host-ip` | IPv4 address | Auto-detected | LAN or Tailscale IP used in dashboard links & Jellyfin URL |
 | `--domain` | Domain string | `home.arpa` *(interactive)* / `localhost` *(CLI)* | Free local-only domain (any name, e.g. `home.arpa`, `mylab.lan`) resolved via Pi-hole wildcard DNS or `/etc/hosts` |
 | `--subnet` | IPv4 CIDR | `172.28.0.0/24` | Docker bridge subnet for `homelab_net` |
@@ -135,7 +136,7 @@ Running `./install.sh` on an interactive terminal opens a native Python `curses`
 | `--hour-format` | `24h` \| `12h` | `24h` | Glance Weather & time format |
 | `--first-day` | `monday` \| `sunday` | `monday` | Glance Calendar first day of week |
 | `--news-feeds` | Preset or RSS URL | `world+tech` | Glance Hot News (`world+tech`, `tech`, `world`, or custom `https://...` feed) |
-| `--subreddits` | Comma-separated list | `technology,science,selfhosted` | Subreddits shown in Glance Reddit widget |
+| `--community-feeds` | Preset or RSS URL | `selfh+dev` | Glance Community widget (`selfh+dev`, `dev`, or custom `https://...` feed; avoids Reddit `403` errors) |
 | `--jellyfin-api-key` | Jellyfin API key | Empty | Enables Glance **Last Played & Most Viewed** Jellyfin video cards |
 | `--navidrome-user` | Username string | Empty | Navidrome user for Glance **Last Played Music** widget |
 | `--navidrome-pass` | Password string | Empty | Navidrome password for Glance **Last Played Music** widget |

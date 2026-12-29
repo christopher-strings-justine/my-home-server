@@ -17,7 +17,9 @@ set +a
 PROFILES="${COMPOSE_PROFILES:-}"
 HOST_IP="${HOST_IP:-127.0.0.1}"
 HOMELAB_DOMAIN="${HOMELAB_DOMAIN:-localhost}"
+URL_MODE="${URL_MODE:-direct}"
 TAILSCALE_DNS="${TAILSCALE_DNS:-}"
+TAILSCALE_SERVE_ENABLED="${TAILSCALE_SERVE_ENABLED:-0}"
 USE_CADDY="${USE_CADDY:-0}"
 PIHOLE_DNSMASQ_DIR="${PIHOLE_DNSMASQ_DIR:-${ROOT_DIR}/data/pihole/etc-dnsmasq.d}"
 GLANCE_WEATHER_LOCATION="${GLANCE_WEATHER_LOCATION:-New York, United States}"
@@ -25,7 +27,7 @@ GLANCE_WEATHER_UNITS="${GLANCE_WEATHER_UNITS:-metric}"
 GLANCE_HOUR_FORMAT="${GLANCE_HOUR_FORMAT:-24h}"
 GLANCE_FIRST_DAY="${GLANCE_FIRST_DAY:-monday}"
 GLANCE_NEWS_FEEDS="${GLANCE_NEWS_FEEDS:-world+tech}"
-GLANCE_SUBREDDITS="${GLANCE_SUBREDDITS:-technology,science,selfhosted}"
+GLANCE_COMMUNITY_FEEDS="${GLANCE_COMMUNITY_FEEDS:-selfh+dev}"
 JELLYFIN_API_KEY="${JELLYFIN_API_KEY:-}"
 NAVIDROME_USER="${NAVIDROME_USER:-}"
 NAVIDROME_PASS="${NAVIDROME_PASS:-}"
@@ -39,9 +41,9 @@ service_url() {
   local sub="$1"
   local port="$2"
   local path="${3:-}"
-  if [[ "$USE_CADDY" == "1" && "$HOMELAB_DOMAIN" != "localhost" ]]; then
+  if [[ "$URL_MODE" == "custom-dns" && "$USE_CADDY" == "1" && "$HOMELAB_DOMAIN" != "localhost" ]]; then
     printf 'http://%s.%s%s' "$sub" "$HOMELAB_DOMAIN" "$path"
-  elif [[ -n "$TAILSCALE_DNS" && "$USE_CADDY" == "1" ]]; then
+  elif [[ "$TAILSCALE_SERVE_ENABLED" == "1" && -n "$TAILSCALE_DNS" ]]; then
     printf 'https://%s:%s%s' "$TAILSCALE_DNS" "$port" "$path"
   else
     printf 'http://%s:%s%s' "$HOST_IP" "$port" "$path"
@@ -263,28 +265,41 @@ EOF
   fi
 
   cat <<'EOF'
-          - type: group
-            widgets:
+          - type: rss
+            title: Community & Self-Hosted
+            limit: 12
+            collapse-after: 5
+            cache: 1h
+            feeds:
 EOF
-  IFS=',' read -r -a SUB_ARR <<< "$GLANCE_SUBREDDITS"
-  local_sub_count=0
-  for sub in "${SUB_ARR[@]:-}"; do
-    sub="$(echo "$sub" | tr -d '[:space:]')"
-    [[ -z "$sub" ]] && continue
-    local_sub_count=$((local_sub_count + 1))
-    cat <<EOF
-              - type: reddit
-                subreddit: ${sub}
-                show-thumbnails: true
+  case "$GLANCE_COMMUNITY_FEEDS" in
+    dev)
+      cat <<'EOF'
+              - url: https://dev.to/feed
+                title: DEV Community
+              - url: https://github.blog/feed/
+                title: GitHub Blog
+              - url: https://stackoverflow.blog/feed/
+                title: Stack Overflow
 EOF
-  done
-  if [[ "$local_sub_count" -eq 0 ]]; then
-    cat <<'EOF'
-              - type: reddit
-                subreddit: technology
-                show-thumbnails: true
+      ;;
+    http://*|https://*)
+      cat <<EOF
+              - url: ${GLANCE_COMMUNITY_FEEDS}
+                title: Community Feed
 EOF
-  fi
+      ;;
+    *)
+      cat <<'EOF'
+              - url: https://selfh.st/rss/
+                title: selfh.st
+              - url: https://dev.to/feed
+                title: DEV Community
+              - url: https://github.blog/feed/
+                title: GitHub Blog
+EOF
+      ;;
+  esac
 
   cat <<EOF
 
