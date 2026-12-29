@@ -50,6 +50,8 @@ GLANCE_FIRST_DAY="monday"
 GLANCE_NEWS_FEEDS="world+tech"
 GLANCE_COMMUNITY_FEEDS="selfh+dev"
 JELLYFIN_API_KEY=""
+JELLYFIN_USER="admin"
+JELLYFIN_PASS=""
 NAVIDROME_USER=""
 NAVIDROME_PASS=""
 HOMARR_PORT="7575"
@@ -199,6 +201,8 @@ preserve_existing_secrets() {
   if [[ -z "$PIHOLE_PASSWORD" ]]; then PIHOLE_PASSWORD="$(read_existing_env_var PIHOLE_PASSWORD)"; fi
   if [[ -z "$RCLONE_PASS" ]]; then RCLONE_PASS="$(read_existing_env_var RCLONE_PASS)"; fi
   if [[ -z "$JELLYFIN_API_KEY" ]]; then JELLYFIN_API_KEY="$(read_existing_env_var JELLYFIN_API_KEY)"; fi
+  if [[ -z "$JELLYFIN_USER" ]]; then JELLYFIN_USER="$(read_existing_env_var JELLYFIN_USER)"; fi
+  if [[ -z "$JELLYFIN_PASS" ]]; then JELLYFIN_PASS="$(read_existing_env_var JELLYFIN_PASS)"; fi
   if [[ -z "$NAVIDROME_USER" ]]; then NAVIDROME_USER="$(read_existing_env_var NAVIDROME_USER)"; fi
   if [[ -z "$NAVIDROME_PASS" ]]; then NAVIDROME_PASS="$(read_existing_env_var NAVIDROME_PASS)"; fi
 }
@@ -349,6 +353,8 @@ build_profiles_and_env() {
   upsert_env_var "$ENV_FILE" "GLANCE_NEWS_FEEDS" "$GLANCE_NEWS_FEEDS"
   upsert_env_var "$ENV_FILE" "GLANCE_COMMUNITY_FEEDS" "$GLANCE_COMMUNITY_FEEDS"
   upsert_env_var "$ENV_FILE" "JELLYFIN_API_KEY" "$JELLYFIN_API_KEY"
+  upsert_env_var "$ENV_FILE" "JELLYFIN_USER" "$JELLYFIN_USER"
+  upsert_env_var "$ENV_FILE" "JELLYFIN_PASS" "$JELLYFIN_PASS"
   upsert_env_var "$ENV_FILE" "NAVIDROME_USER" "$NAVIDROME_USER"
   upsert_env_var "$ENV_FILE" "NAVIDROME_PASS" "$NAVIDROME_PASS"
   upsert_env_var "$ENV_FILE" "QR_LOGIN_ENABLED" "$QR_LOGIN_ENABLED"
@@ -433,6 +439,26 @@ run_rclone_setup_interactive() {
         --vfs-cache-mode writes --allow-other --uid "${PUID}" --gid "${PGID}" --daemon
       echo "Mounted ${remote_pick} -> ${CLOUD_DATA_DIR}/${mount_sub} (visible at /cloud/${mount_sub} in Jellyfin/Navidrome)."
     fi
+  fi
+}
+
+configure_glance_apis_and_restart() {
+  local non_int="${1:-0}"
+  if [[ ",${COMPOSE_PROFILES}," == *",navidrome,"* ]]; then
+    auto_capture_navidrome "$NAVIDROME_PORT" "$NAVIDROME_USER" "$NAVIDROME_PASS" "$non_int"
+    NAVIDROME_USER="$CAPTURED_NAVIDROME_USER"
+    NAVIDROME_PASS="$CAPTURED_NAVIDROME_PASS"
+    upsert_env_var "$ENV_FILE" "NAVIDROME_USER" "$NAVIDROME_USER"
+    upsert_env_var "$ENV_FILE" "NAVIDROME_PASS" "$NAVIDROME_PASS"
+  fi
+  if [[ ",${COMPOSE_PROFILES}," == *",jellyfin,"* ]]; then
+    auto_capture_jellyfin "${ROOT_DIR}/data/jellyfin/config/data" "$JELLYFIN_PORT" "$JELLYFIN_API_KEY" "$JELLYFIN_USER" "$JELLYFIN_PASS" "$non_int"
+    JELLYFIN_API_KEY="$CAPTURED_JELLYFIN_API_KEY"
+    JELLYFIN_USER="$CAPTURED_JELLYFIN_USER"
+    JELLYFIN_PASS="$CAPTURED_JELLYFIN_PASS"
+    upsert_env_var "$ENV_FILE" "JELLYFIN_API_KEY" "$JELLYFIN_API_KEY"
+    upsert_env_var "$ENV_FILE" "JELLYFIN_USER" "$JELLYFIN_USER"
+    upsert_env_var "$ENV_FILE" "JELLYFIN_PASS" "$JELLYFIN_PASS"
   fi
 }
 
@@ -525,18 +551,7 @@ execute_install_pipeline() {
     if [[ "$DASHBOARD" == "glance" ]]; then
       echo ""
       echo "=== Final Step: Configuring Glance Dashboard ==="
-      if [[ ",${COMPOSE_PROFILES}," == *",navidrome,"* ]]; then
-        auto_capture_navidrome "$NAVIDROME_PORT" "$NAVIDROME_USER" "$NAVIDROME_PASS" "$NON_INTERACTIVE"
-        NAVIDROME_USER="$CAPTURED_NAVIDROME_USER"
-        NAVIDROME_PASS="$CAPTURED_NAVIDROME_PASS"
-        upsert_env_var "$ENV_FILE" "NAVIDROME_USER" "$NAVIDROME_USER"
-        upsert_env_var "$ENV_FILE" "NAVIDROME_PASS" "$NAVIDROME_PASS"
-      fi
-      if [[ ",${COMPOSE_PROFILES}," == *",jellyfin,"* ]]; then
-        auto_capture_jellyfin "${ROOT_DIR}/data/jellyfin/config/data" "$JELLYFIN_PORT" "$JELLYFIN_API_KEY" "$NON_INTERACTIVE"
-        JELLYFIN_API_KEY="$CAPTURED_JELLYFIN_API_KEY"
-        upsert_env_var "$ENV_FILE" "JELLYFIN_API_KEY" "$JELLYFIN_API_KEY"
-      fi
+      configure_glance_apis_and_restart "$NON_INTERACTIVE"
     fi
     "${ROOT_DIR}/scripts/generate-configs.sh" "$ENV_FILE"
     "${DOCKER_COMPOSE_CMD[@]}" "${COMPOSE_ARGS[@]}" up -d --remove-orphans "$DASHBOARD"
@@ -597,18 +612,7 @@ if [[ -n "$INTERNAL_ACTION" ]]; then
     glance-refresh)
       ensure_docker_running
       build_profiles_and_env
-      if [[ ",${COMPOSE_PROFILES}," == *",navidrome,"* ]]; then
-        auto_capture_navidrome "$NAVIDROME_PORT" "$NAVIDROME_USER" "$NAVIDROME_PASS" 0
-        NAVIDROME_USER="$CAPTURED_NAVIDROME_USER"
-        NAVIDROME_PASS="$CAPTURED_NAVIDROME_PASS"
-        upsert_env_var "$ENV_FILE" "NAVIDROME_USER" "$NAVIDROME_USER"
-        upsert_env_var "$ENV_FILE" "NAVIDROME_PASS" "$NAVIDROME_PASS"
-      fi
-      if [[ ",${COMPOSE_PROFILES}," == *",jellyfin,"* ]]; then
-        auto_capture_jellyfin "${ROOT_DIR}/data/jellyfin/config/data" "$JELLYFIN_PORT" "$JELLYFIN_API_KEY" 0
-        JELLYFIN_API_KEY="$CAPTURED_JELLYFIN_API_KEY"
-        upsert_env_var "$ENV_FILE" "JELLYFIN_API_KEY" "$JELLYFIN_API_KEY"
-      fi
+      configure_glance_apis_and_restart 0
       "${ROOT_DIR}/scripts/generate-configs.sh" "$ENV_FILE"
       "${DOCKER_COMPOSE_CMD[@]}" --env-file "$ENV_FILE" -f "${ROOT_DIR}/compose.yml" up -d --remove-orphans "${DASHBOARD:-glance}"
       export_state_to_json "$INTERNAL_STATE_FILE"

@@ -643,14 +643,26 @@ except Exception:
   fi
 }
 
+# Used by caller scripts (install.sh)
+# shellcheck disable=SC2034
+CAPTURED_JELLYFIN_USER=""
+# shellcheck disable=SC2034
+CAPTURED_JELLYFIN_PASS=""
+
 auto_capture_jellyfin() {
   local data_dir="${1}"
   local port="${2:-8096}"
   local cur_key="${3:-}"
-  local non_interactive="${4:-0}"
+  local cur_user="${4:-admin}"
+  local cur_pass="${5:-}"
+  local non_interactive="${6:-0}"
 
   # shellcheck disable=SC2034
   CAPTURED_JELLYFIN_API_KEY="$cur_key"
+  # shellcheck disable=SC2034
+  CAPTURED_JELLYFIN_USER="${cur_user:-admin}"
+  # shellcheck disable=SC2034
+  CAPTURED_JELLYFIN_PASS="$cur_pass"
   [[ -n "$cur_key" ]] && return 0
   command -v python3 >/dev/null 2>&1 || return 0
 
@@ -686,7 +698,7 @@ for db_path in sorted(glob.glob(os.path.join(data_dir, "*.db"))):
 
   # 2. Wait briefly for Jellyfin API to respond
   local info_json=""
-  for _ in $(seq 1 20); do
+  for _ in $(seq 1 25); do
     info_json="$(python3 -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:${port}/System/Info/Public', timeout=2).read().decode())" 2>/dev/null || true)"
     [[ -n "$info_json" ]] && break
     sleep 1
@@ -695,19 +707,55 @@ for db_path in sorted(glob.glob(os.path.join(data_dir, "*.db"))):
 
   local wizard_done=""
   wizard_done="$(python3 -c 'import json, sys; d=json.loads(sys.argv[1]); print("1" if d.get("StartupWizardCompleted") else "0")' "$info_json" 2>/dev/null || echo "0")"
+
+  # 3. Automatically complete fresh Jellyfin startup wizard headlessly if needed
   if [[ "$wizard_done" != "1" ]]; then
-    echo "Note: Jellyfin first-time web wizard is not completed yet; finish setup in browser then re-run ./install.sh to auto-capture its API key for Glance."
-    return 0
+    local jf_u="${cur_user:-admin}"
+    local jf_p="${cur_pass}"
+    if [[ -z "$jf_p" ]]; then
+      jf_p="$(generate_random_secret 12)"
+    fi
+    local init_ok=""
+    init_ok="$(python3 -c '
+import json, sys, urllib.request
+port, user, pwd = sys.argv[1], sys.argv[2], sys.argv[3]
+base = f"http://127.0.0.1:{port}"
+def post(path, payload):
+    req = urllib.request.Request(
+        f"{base}{path}",
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return r.status
+try:
+    post("/Startup/Configuration", {"UICulture": "en-US", "MetadataCountryCode": "US", "PreferredMetadataLanguage": "en"})
+    urllib.request.urlopen(f"{base}/Startup/User", timeout=5).read()
+    post("/Startup/User", {"Name": user, "Password": pwd})
+    post("/Startup/RemoteAccess", {"EnableRemoteAccess": True, "EnableAutomaticPortMapping": False})
+    post("/Startup/Complete", {})
+    print("OK")
+except Exception:
+    pass
+' "$port" "$jf_u" "$jf_p" || true)"
+    if [[ "$init_ok" == "OK" ]]; then
+      # shellcheck disable=SC2034
+      CAPTURED_JELLYFIN_USER="$jf_u"
+      # shellcheck disable=SC2034
+      CAPTURED_JELLYFIN_PASS="$jf_p"
+      cur_user="$jf_u"
+      cur_pass="$jf_p"
+      wizard_done="1"
+      echo "Auto-initialized Jellyfin admin '${jf_u}' (password saved to .env)."
+    else
+      echo "Note: Jellyfin startup wizard could not be auto-completed; finish in browser then re-run ./install.sh." >&2
+      return 0
+    fi
   fi
 
-  if [[ "$non_interactive" -eq 0 ]]; then
-    echo "Jellyfin is ready."
-    if prompt_yes_no "Authenticate once with your Jellyfin user/pass to auto-generate a Glance API key?" "Y"; then
-      local ju="" jp="" new_key=""
-      ju="$(prompt_with_default "Jellyfin username" "admin")"
-      read -r -s -p "Jellyfin password: " jp
-      echo >&2
-      new_key="$(python3 -c '
+  _jellyfin_mint_key() {
+    python3 -c '
 import json, sys, urllib.request
 port, user, pwd = sys.argv[1], sys.argv[2], sys.argv[3]
 base = f"http://127.0.0.1:{port}"
@@ -738,8 +786,34 @@ try:
                 sys.exit(0)
 except Exception:
     pass
-' "$port" "$ju" "$jp" || true)"
+' "$1" "$2" "$3" || true
+  }
+
+  # 4. Try automatic key minting first if credentials are known
+  if [[ -n "$cur_user" && -n "$cur_pass" ]]; then
+    local auto_key=""
+    auto_key="$(_jellyfin_mint_key "$port" "$cur_user" "$cur_pass")"
+    if [[ -n "$auto_key" ]]; then
+      # shellcheck disable=SC2034
+      CAPTURED_JELLYFIN_API_KEY="$auto_key"
+      echo "Auto-generated Jellyfin API key for Glance (saved to .env)."
+      return 0
+    fi
+  fi
+
+  if [[ "$non_interactive" -eq 0 ]]; then
+    echo "Jellyfin is ready."
+    if prompt_yes_no "Authenticate once with your existing Jellyfin user/pass to auto-generate a Glance API key?" "Y"; then
+      local ju="" jp="" new_key=""
+      ju="$(prompt_with_default "Jellyfin username" "${cur_user:-admin}")"
+      read -r -s -p "Jellyfin password: " jp
+      echo >&2
+      new_key="$(_jellyfin_mint_key "$port" "$ju" "$jp")"
       if [[ -n "$new_key" ]]; then
+        # shellcheck disable=SC2034
+        CAPTURED_JELLYFIN_USER="$ju"
+        # shellcheck disable=SC2034
+        CAPTURED_JELLYFIN_PASS="$jp"
         # shellcheck disable=SC2034
         CAPTURED_JELLYFIN_API_KEY="$new_key"
         echo "Auto-generated Jellyfin API key for Glance (saved to .env)."
