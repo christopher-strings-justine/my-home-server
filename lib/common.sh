@@ -508,7 +508,7 @@ print_important_summary() {
       echo "  ${bold}${yellow}Navidrome    :${reset} ${green}user=${NAVIDROME_USER:-[existing]}  pass=${NAVIDROME_PASS:-[existing]}${reset}"
     fi
     if [[ ",${COMPOSE_PROFILES:-}," == *",rclone,"* ]]; then
-      echo "  ${bold}${yellow}Rclone WebUI :${reset} ${green}user=${RCLONE_USER:-admin}  pass=${RCLONE_PASS:-unset}${reset}  (dir: ${CLOUD_DATA_DIR:-./data/cloud})"
+      echo "  ${bold}${yellow}Rclone WebUI :${reset} ${green}user=${RCLONE_USER:-admin}  pass=${RCLONE_PASS:-unset}${reset}  (dir: ${CLOUD_DATA_DIR:-~/cloud})"
     fi
   )
 }

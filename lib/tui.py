@@ -962,7 +962,7 @@ def rclone_tui_connect(stdscr: Any, state_file: str, state: dict[str, Any], inst
             recompute_dependents(state)
         show_popup_box(stdscr, "Cloud Remote Added!", [
             f"Remote '{rname}:' ({picked_type}) saved to ./data/rclone/config/rclone.conf",
-            "Use Rclone WebUI or 'rclone mount' into ./data/cloud after starting.",
+            f"Use Rclone WebUI or 'rclone mount' into {state.get('CLOUD_DATA_DIR', os.path.expanduser('~/cloud'))} after starting.",
         ])
     else:
         show_popup_box(stdscr, "Save Remote Error", [err_msg])

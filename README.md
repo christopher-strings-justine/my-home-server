@@ -54,8 +54,8 @@ Select any comma-separated combination:
 | Profile | Image | Default Port | Purpose |
 | --- | --- | --- | --- |
 | `caddy` | `caddy:2.9.1-alpine` | `80`, `443` | Reverse proxy (`home.<domain>`, `jellyfin.<domain>`, `navidrome.<domain>`, `scrutiny.<domain>`, `cloud.<domain>`); admin bound to `127.0.0.1:2019` |
-| `jellyfin` | `jellyfin/jellyfin:10.10.6` | `8096` | Jellyfin media server (defaults to OS Videos/Movies folder + mounts `./data/cloud` at `/cloud`) |
-| `navidrome` | `deluan/navidrome:0.55.2` | `4533` | Navidrome music server (defaults to OS Music folder + mounts `./data/cloud` at `/cloud`) |
+| `jellyfin` | `jellyfin/jellyfin:10.10.6` | `8096` | Jellyfin media server (defaults to OS Videos/Movies folder + mounts `~/cloud` at `/cloud`) |
+| `navidrome` | `deluan/navidrome:0.55.2` | `4533` | Navidrome music server (defaults to OS Music folder + mounts `~/cloud` at `/cloud`) |
 | `scrutiny` | `ghcr.io/analogj/scrutiny:v0.8.1-omnibus` | `8086` | S.M.A.R.T. disk health telemetry with auto-detected `/dev/*` passthrough |
 | `rclone` | `rclone/rclone:1.69.1` | `5572` | Rclone WebUI + sync/mount for Google Drive, Dropbox, Apple iCloud Drive, OneDrive, S3, etc. |
 
@@ -126,7 +126,7 @@ Running `./install.sh` on an interactive terminal opens a native Python `curses`
 | `--jellyfin-media-dir` | Directory path | OS `~/Videos` (`~/Movies` on macOS) | Host media folder mounted to Jellyfin `/media:ro` |
 | `--navidrome-music-dir` | Directory path | OS `~/Music` | Host music folder mounted to Navidrome `/music:ro` |
 | `--navidrome-playlists-dir` | Directory path | `./data/playlists` | Host playlists folder mounted to Navidrome `/playlists:ro` |
-| `--cloud-data-dir` | Directory path | `./data/cloud` | Shared folder for Rclone sync/mount (`/data` in Rclone, `/cloud:ro` in Jellyfin/Navidrome) |
+| `--cloud-data-dir` | Directory path | `~/cloud` | Shared folder for Rclone sync/mount (`/data` in Rclone, `/cloud:ro` in Jellyfin/Navidrome) |
 | `--rclone-user` | Username string | `admin` | Rclone WebUI HTTP Basic Auth username |
 | `--rclone-pass` | Password string | Auto-generated | Rclone WebUI password (saved in `.env`) |
 | `--weather-location` | City/Region string | `New York, United States` | Glance Weather widget location |
@@ -165,8 +165,8 @@ When running `./install.sh` without `--non-interactive`:
 
 When `rclone` is enabled (`--apps ...,rclone`):
 1. In the TUI (`Rclone Cloud Auth`), pick your provider (Google Drive, Dropbox, OneDrive, iCloud Drive, S3, etc.). OAuth runs on `--network host` and automatically launches your host browser (`http://127.0.0.1:53682`) so authentication succeeds locally without connection refused errors.
-2. In CLI mode, `install.sh` starts `rclone` and offers interactive `docker run --rm -it --network host ... rclone config` + optional live FUSE mount into `./data/cloud` (`/cloud:ro` inside Jellyfin & Navidrome).
-3. If `/dev/fuse` is available, `install.sh` also offers to mount your configured remote live into `./data/cloud` (`CLOUD_DATA_DIR`), which is automatically shared read-only at `/cloud` inside **Jellyfin** and **Navidrome**.
+2. In CLI mode, `install.sh` starts `rclone` and offers interactive `docker run --rm -it --network host ... rclone config` + optional live FUSE mount into `~/cloud` (`/cloud:ro` inside Jellyfin & Navidrome).
+3. If `/dev/fuse` is available, `install.sh` also offers to mount your configured remote live into `~/cloud` (`CLOUD_DATA_DIR`), which is automatically shared read-only at `/cloud` inside **Jellyfin** and **Navidrome**.
 4. You can also manage transfers visually via the Rclone WebUI at `http://<host-ip>:5572` (credentials saved in `.env`) or add more remotes anytime with `docker exec -it rclone rclone config`.
 
 ---

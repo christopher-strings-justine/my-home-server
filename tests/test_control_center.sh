@@ -40,6 +40,7 @@ assert_contains "${WORK_DIR}/.env" 'URL_MODE="direct"'
 assert_contains "${WORK_DIR}/.env" 'SERVICE_BIND_IP="0.0.0.0"'
 assert_contains "${WORK_DIR}/.env" "JELLYFIN_MEDIA_DIR=\"${WORK_DIR}/fake_home/Videos\""
 assert_contains "${WORK_DIR}/.env" "NAVIDROME_MUSIC_DIR=\"${WORK_DIR}/fake_home/Music\""
+assert_contains "${WORK_DIR}/.env" "CLOUD_DATA_DIR=\"${WORK_DIR}/fake_home/cloud\""
 assert_contains "${WORK_DIR}/.env" 'JELLYFIN_PUBLISHED_URL="http://10.0.0.10:8096"'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'url: http://10.0.0.10:8096'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'url: http://10.0.0.10:4533'

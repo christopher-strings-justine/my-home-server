@@ -65,7 +65,7 @@ SCRUTINY_PORT="8086"
 RCLONE_PORT="5572"
 RCLONE_USER="admin"
 RCLONE_PASS=""
-CLOUD_DATA_DIR="${ROOT_DIR}/data/cloud"
+CLOUD_DATA_DIR="${HOME}/cloud"
 HOMARR_ENCRYPTION_KEY=""
 CADDY_HTTP_PORT="80"
 CADDY_HTTPS_PORT="443"
@@ -108,7 +108,7 @@ Options:
   --jellyfin-media-dir PATH    Media directory for Jellyfin (default: OS Videos/Movies folder)
   --navidrome-music-dir PATH   Music directory for Navidrome (default: OS Music folder)
   --navidrome-playlists-dir P  Playlists directory for Navidrome
-  --cloud-data-dir PATH        Shared cloud sync/mount directory for Rclone
+  --cloud-data-dir PATH        Shared cloud sync/mount directory for Rclone (default: ~/cloud)
   --rclone-user USER           Rclone WebUI username (default: admin)
   --rclone-pass PASS           Rclone WebUI password (default: auto-generated)
   --weather-location LOC       Glance Weather widget city/location
@@ -265,6 +265,11 @@ build_profiles_and_env() {
 
   ensure_dir "${ROOT_DIR}/data" >/dev/null
   ensure_dir "${ROOT_DIR}/generated" >/dev/null
+
+  JELLYFIN_MEDIA_DIR="${JELLYFIN_MEDIA_DIR/#\~/$HOME}"
+  NAVIDROME_MUSIC_DIR="${NAVIDROME_MUSIC_DIR/#\~/$HOME}"
+  NAVIDROME_PLAYLISTS_DIR="${NAVIDROME_PLAYLISTS_DIR/#\~/$HOME}"
+  CLOUD_DATA_DIR="${CLOUD_DATA_DIR/#\~/$HOME}"
 
   if [[ ",${COMPOSE_PROFILES}," == *",jellyfin,"* ]]; then
     ensure_dir "${ROOT_DIR}/data/jellyfin/config" >/dev/null
@@ -470,6 +475,11 @@ configure_glance_apis_and_restart() {
     upsert_env_var "$ENV_FILE" "NAVIDROME_USER" "$NAVIDROME_USER"
     upsert_env_var "$ENV_FILE" "NAVIDROME_PASS" "$NAVIDROME_PASS"
   fi
+  JELLYFIN_MEDIA_DIR="${JELLYFIN_MEDIA_DIR/#\~/$HOME}"
+  NAVIDROME_MUSIC_DIR="${NAVIDROME_MUSIC_DIR/#\~/$HOME}"
+  NAVIDROME_PLAYLISTS_DIR="${NAVIDROME_PLAYLISTS_DIR/#\~/$HOME}"
+  CLOUD_DATA_DIR="${CLOUD_DATA_DIR/#\~/$HOME}"
+
   if [[ ",${COMPOSE_PROFILES}," == *",jellyfin,"* ]]; then
     auto_capture_jellyfin "${ROOT_DIR}/data/jellyfin/config/data" "$JELLYFIN_PORT" "$JELLYFIN_API_KEY" "$JELLYFIN_USER" "$JELLYFIN_PASS" "$non_int"
     JELLYFIN_API_KEY="$CAPTURED_JELLYFIN_API_KEY"
