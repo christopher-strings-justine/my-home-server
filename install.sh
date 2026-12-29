@@ -36,6 +36,7 @@ QR_LOGIN_ENABLED=1
 # Optional service & widget overrides
 GLANCE_PORT="3000"
 GLANCE_WEATHER_LOCATION="New York, United States"
+GLANCE_WEATHER_LABEL="North America/United States/New York/New York"
 GLANCE_WEATHER_UNITS="metric"
 GLANCE_HOUR_FORMAT="24h"
 GLANCE_FIRST_DAY="monday"
@@ -75,7 +76,7 @@ without touching unrelated Docker containers already on your host.
 
 Options:
   --non-interactive            Run without interactive menu
-  --no-tui                     Force plain numbered CLI menu instead of Charm 'gum' TUI
+  --no-tui                     Force plain numbered CLI menu instead of split-screen TUI
   --skip-up                    Generate .env & configs without starting containers
   --dashboard NAME             Dashboard: glance (default), homarr, homer, or none
   --apps LIST                  Comma-separated services: caddy,pihole,jellyfin,navidrome,scrutiny,rclone
@@ -187,7 +188,7 @@ case "$DASHBOARD" in
 esac
 
 if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
-  ensure_gum "$NO_TUI"
+  ensure_curses_tui "$NO_TUI"
   run_archinstall_menu
 fi
 
@@ -274,10 +275,16 @@ if [[ ",${COMPOSE_PROFILES}," == *",caddy,"* ]]; then
   SERVICE_BIND_IP="127.0.0.1"
 fi
 
-# Ensure required directories & secrets for selected profiles only
+PIHOLE_DNS_BIND_IP="0.0.0.0"
+# Ensure required directories, DNS port bindings, & secrets for selected profiles only
 if [[ ",${COMPOSE_PROFILES}," == *",pihole,"* ]]; then
-  ensure_dir "$PIHOLE_ETC_DIR" "$NON_INTERACTIVE" >/dev/null
-  ensure_dir "$PIHOLE_DNSMASQ_DIR" "$NON_INTERACTIVE" >/dev/null
+  ensure_dir "$PIHOLE_ETC_DIR" >/dev/null
+  ensure_dir "$PIHOLE_DNSMASQ_DIR" >/dev/null
+  if [[ "$SKIP_UP" -eq 0 ]]; then
+    resolve_pihole_dns_binding "$HOST_IP" "$PIHOLE_DNS_PORT"
+    PIHOLE_DNS_BIND_IP="$PIHOLE_RESOLVED_BIND_IP"
+    PIHOLE_DNS_PORT="$PIHOLE_RESOLVED_PORT"
+  fi
   if [[ -z "$PIHOLE_PASSWORD" ]]; then
     PIHOLE_PASSWORD="$(generate_random_secret 12)"
     echo "Generated Pi-hole web password (saved to .env)."
@@ -285,25 +292,25 @@ if [[ ",${COMPOSE_PROFILES}," == *",pihole,"* ]]; then
 fi
 
 if [[ ",${COMPOSE_PROFILES}," == *",jellyfin,"* ]]; then
-  ensure_dir "${ROOT_DIR}/data/jellyfin/config" 1 >/dev/null
-  ensure_dir "${ROOT_DIR}/data/jellyfin/cache" 1 >/dev/null
-  ensure_dir "$JELLYFIN_MEDIA_DIR" "$NON_INTERACTIVE" >/dev/null
+  ensure_dir "${ROOT_DIR}/data/jellyfin/config" >/dev/null
+  ensure_dir "${ROOT_DIR}/data/jellyfin/cache" >/dev/null
+  ensure_dir "$JELLYFIN_MEDIA_DIR" >/dev/null
 fi
 
 if [[ ",${COMPOSE_PROFILES}," == *",navidrome,"* ]]; then
-  ensure_dir "${ROOT_DIR}/data/navidrome" 1 >/dev/null
-  ensure_dir "$NAVIDROME_MUSIC_DIR" "$NON_INTERACTIVE" >/dev/null
-  ensure_dir "$NAVIDROME_PLAYLISTS_DIR" "$NON_INTERACTIVE" >/dev/null
+  ensure_dir "${ROOT_DIR}/data/navidrome" >/dev/null
+  ensure_dir "$NAVIDROME_MUSIC_DIR" >/dev/null
+  ensure_dir "$NAVIDROME_PLAYLISTS_DIR" >/dev/null
 fi
 
 if [[ ",${COMPOSE_PROFILES}," == *",scrutiny,"* ]]; then
-  ensure_dir "${ROOT_DIR}/data/scrutiny/config" 1 >/dev/null
-  ensure_dir "${ROOT_DIR}/data/scrutiny/influxdb" 1 >/dev/null
+  ensure_dir "${ROOT_DIR}/data/scrutiny/config" >/dev/null
+  ensure_dir "${ROOT_DIR}/data/scrutiny/influxdb" >/dev/null
 fi
 
 if [[ ",${COMPOSE_PROFILES}," == *",rclone,"* ]]; then
-  ensure_dir "${ROOT_DIR}/data/rclone/config" 1 >/dev/null
-  ensure_dir "$CLOUD_DATA_DIR" "$NON_INTERACTIVE" >/dev/null
+  ensure_dir "${ROOT_DIR}/data/rclone/config" >/dev/null
+  ensure_dir "$CLOUD_DATA_DIR" >/dev/null
   if [[ -z "$RCLONE_PASS" ]]; then
     RCLONE_PASS="$(generate_random_secret 12)"
     echo "Generated Rclone WebUI password (saved to .env)."
@@ -311,7 +318,7 @@ if [[ ",${COMPOSE_PROFILES}," == *",rclone,"* ]]; then
 fi
 
 if [[ ",${COMPOSE_PROFILES}," == *",homarr,"* ]]; then
-  ensure_dir "${ROOT_DIR}/data/homarr" 1 >/dev/null
+  ensure_dir "${ROOT_DIR}/data/homarr" >/dev/null
   if [[ -z "$HOMARR_ENCRYPTION_KEY" ]]; then
     HOMARR_ENCRYPTION_KEY="$(generate_random_secret 32)"
     echo "Generated Homarr encryption key (saved to .env)."
@@ -319,8 +326,8 @@ if [[ ",${COMPOSE_PROFILES}," == *",homarr,"* ]]; then
 fi
 
 if [[ ",${COMPOSE_PROFILES}," == *",caddy,"* ]]; then
-  ensure_dir "${ROOT_DIR}/data/caddy/data" 1 >/dev/null
-  ensure_dir "${ROOT_DIR}/data/caddy/config" 1 >/dev/null
+  ensure_dir "${ROOT_DIR}/data/caddy/data" >/dev/null
+  ensure_dir "${ROOT_DIR}/data/caddy/config" >/dev/null
 fi
 
 JELLYFIN_PUB_URL="http://${HOST_IP}:${JELLYFIN_PORT}"
@@ -340,6 +347,7 @@ upsert_env_var "$ENV_FILE" "DASHBOARD_BIND_IP" "0.0.0.0"
 upsert_env_var "$ENV_FILE" "SERVICE_BIND_IP" "$SERVICE_BIND_IP"
 upsert_env_var "$ENV_FILE" "GLANCE_PORT" "$GLANCE_PORT"
 upsert_env_var "$ENV_FILE" "GLANCE_WEATHER_LOCATION" "$GLANCE_WEATHER_LOCATION"
+upsert_env_var "$ENV_FILE" "GLANCE_WEATHER_LABEL" "$GLANCE_WEATHER_LABEL"
 upsert_env_var "$ENV_FILE" "GLANCE_WEATHER_UNITS" "$GLANCE_WEATHER_UNITS"
 upsert_env_var "$ENV_FILE" "GLANCE_HOUR_FORMAT" "$GLANCE_HOUR_FORMAT"
 upsert_env_var "$ENV_FILE" "GLANCE_FIRST_DAY" "$GLANCE_FIRST_DAY"
@@ -354,6 +362,7 @@ upsert_env_var "$ENV_FILE" "HOMARR_ENCRYPTION_KEY" "$HOMARR_ENCRYPTION_KEY"
 upsert_env_var "$ENV_FILE" "HOMER_PORT" "$HOMER_PORT"
 upsert_env_var "$ENV_FILE" "CADDY_HTTP_PORT" "$CADDY_HTTP_PORT"
 upsert_env_var "$ENV_FILE" "CADDY_HTTPS_PORT" "$CADDY_HTTPS_PORT"
+upsert_env_var "$ENV_FILE" "PIHOLE_DNS_BIND_IP" "$PIHOLE_DNS_BIND_IP"
 upsert_env_var "$ENV_FILE" "PIHOLE_DNS_PORT" "$PIHOLE_DNS_PORT"
 upsert_env_var "$ENV_FILE" "PIHOLE_PORT" "$PIHOLE_PORT"
 upsert_env_var "$ENV_FILE" "PIHOLE_PASSWORD" "$PIHOLE_PASSWORD"

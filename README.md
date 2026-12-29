@@ -68,13 +68,13 @@ Select any comma-separated combination:
 
 ## Quick Start
 
-### Interactive Mode (`archinstall`-style `gum` TUI)
+### Interactive Mode (`archinstall` 1/4 + 3/4 Split-Pane TUI)
 ```bash
 git clone https://github.com/christopher-strings-justine/my-home-server.git
 cd my-home-server
 ./install.sh
 ```
-Running `./install.sh` on an interactive terminal automatically uses the **Charm `gum` TUI** (auto-installed to `~/.local/bin/gum` if missing, with automatic fallback to a numbered CLI menu offline, without a TTY, or with `--no-tui`). Use arrow keys, `Space`/`Tab` for checklists, and `Enter` to confirm.
+Running `./install.sh` on an interactive terminal opens a native Python `curses` **split-screen TUI** (left 1/4 lists categories; right 3/4 shows live submenus & checkboxes as you navigate). Includes worldwide searchable Weather locations (`Continent/Country/State/City`), separate Clock (`12h`/`24h`) and Calendar (`monday`/`sunday`) toggles, and automatic fallback to a numbered CLI menu when piped or run with `--no-tui`. Missing data directories are created automatically without prompts.
 
 ### Non-Interactive Mode (Flags)
 ```bash
@@ -100,7 +100,7 @@ Running `./install.sh` on an interactive terminal automatically uses the **Charm
 | Flag | Expected Input / Type | Default | Description |
 | --- | --- | --- | --- |
 | `--non-interactive` | Flag *(no value)* | Interactive | Skip all prompts and use defaults + passed flags |
-| `--no-tui` | Flag *(no value)* | Auto (`gum` TUI) | Force plain numbered CLI menu instead of Charm `gum` TUI |
+| `--no-tui` | Flag *(no value)* | Split `curses` TUI | Force plain numbered CLI menu instead of split-pane TUI |
 | `--skip-up` | Flag *(no value)* | Starts stack | Generate `.env` and `generated/` configs without starting containers |
 | `--dashboard` | `glance` \| `homarr` \| `homer` \| `none` | `glance` | Choose dashboard container (`none` disables dashboard) |
 | `--apps` | Comma-separated list *(or `""`)* | Interactive | Any of `caddy,pihole,jellyfin,navidrome,scrutiny,rclone` |

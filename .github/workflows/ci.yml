@@ -15,6 +15,9 @@ jobs:
       - name: Bash syntax check
         run: find . -name '*.sh' -exec bash -n {} +
 
+      - name: Python syntax check
+        run: python3 -m py_compile lib/tui.py
+
       - name: ShellCheck
         run: find . -name '*.sh' -exec shellcheck -x {} +
 

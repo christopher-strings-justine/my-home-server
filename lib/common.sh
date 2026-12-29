@@ -61,26 +61,80 @@ generate_random_secret() {
 
 ensure_dir() {
   local dir="$1"
-  local non_interactive="${2:-0}"
   dir="$(normalize_path "$dir")"
-  if [[ -d "$dir" ]]; then
-    printf '%s' "$dir"
-    return 0
-  fi
-  if [[ "$non_interactive" -eq 1 ]]; then
+  if [[ ! -d "$dir" ]]; then
     mkdir -p "$dir"
-    printf '%s' "$dir"
-    return 0
   fi
-  local ans
-  read -r -p "Directory '$dir' does not exist. Create it? [Y/n]: " ans
-  if [[ -z "$ans" || "$ans" =~ ^[Yy]$ ]]; then
-    mkdir -p "$dir"
-    printf '%s' "$dir"
-    return 0
+  printf '%s' "$dir"
+}
+
+port_in_use_tcp_udp() {
+  local check_ip="$1"
+  local port="$2"
+  if command -v ss >/dev/null 2>&1; then
+    if ss -H -tuln 2>/dev/null | awk -v ip="$check_ip" -v p=":${port}" '
+      {
+        local_addr=$5
+        if (local_addr == "0.0.0.0" p || local_addr == "*" p || local_addr == "[::]" p || local_addr == "::" p || local_addr == ip p || local_addr == "127.0.0.53" p) {
+          found=1
+        }
+      }
+      END { exit(found ? 0 : 1) }
+    '; then
+      return 0
+    fi
+    return 1
   fi
-  echo "Aborted: directory '$dir' was not created." >&2
   return 1
+}
+
+# Used by caller scripts (install.sh)
+# shellcheck disable=SC2034
+PIHOLE_RESOLVED_BIND_IP="0.0.0.0"
+# shellcheck disable=SC2034
+PIHOLE_RESOLVED_PORT="53"
+
+resolve_pihole_dns_binding() {
+  local host_ip="$1"
+  local req_port="${2:-53}"
+  # shellcheck disable=SC2034
+  PIHOLE_RESOLVED_BIND_IP="0.0.0.0"
+  # shellcheck disable=SC2034
+  PIHOLE_RESOLVED_PORT="$req_port"
+
+  [[ "$req_port" != "53" ]] && return 0
+
+  if command -v ss >/dev/null 2>&1; then
+    local listeners=""
+    listeners="$(ss -H -tuln 'sport = :53' 2>/dev/null | awk '{print $5}' || true)"
+    [[ -z "$listeners" ]] && return 0
+
+    # If wildcard *:53 or 0.0.0.0:53 is listening, 53 cannot bind anywhere -> move to 5353
+    if printf '%s\n' "$listeners" | grep -Eq '^(0\.0\.0\.0|\*|\[::\]|::):53$'; then
+      # shellcheck disable=SC2034
+      PIHOLE_RESOLVED_BIND_IP="0.0.0.0"
+      # shellcheck disable=SC2034
+      PIHOLE_RESOLVED_PORT="5353"
+      echo "Note: Host port 53 is already bound on all interfaces; using Pi-hole DNS port 5353." >&2
+      return 0
+    fi
+
+    # Often systemd-resolved holds only 127.0.0.53:53; binding specifically to HOST_IP avoids conflict
+    if [[ -n "$host_ip" && "$host_ip" != "127.0.0.1" && "$host_ip" != "127.0.0.53" ]] && ! printf '%s\n' "$listeners" | grep -Fq "${host_ip}:53"; then
+      # shellcheck disable=SC2034
+      PIHOLE_RESOLVED_BIND_IP="$host_ip"
+      # shellcheck disable=SC2034
+      PIHOLE_RESOLVED_PORT="53"
+      echo "Note: Host 127.0.0.53:53 is in use (e.g. systemd-resolved); binding Pi-hole DNS to ${host_ip}:53." >&2
+      return 0
+    fi
+
+    # shellcheck disable=SC2034
+    PIHOLE_RESOLVED_BIND_IP="0.0.0.0"
+    # shellcheck disable=SC2034
+    PIHOLE_RESOLVED_PORT="5353"
+    echo "Note: Port 53 on ${host_ip} is already in use; using Pi-hole DNS port 5353." >&2
+  fi
 }
 
 prompt_with_default() {
@@ -499,58 +553,16 @@ install_lazydocker_host() {
 
 # Used by caller scripts (install.sh, lib/menu.sh)
 # shellcheck disable=SC2034
-TUI_USE_GUM=0
+TUI_USE_CURSES=0
 
-ensure_gum() {
+ensure_curses_tui() {
   local no_tui="${1:-0}"
   # shellcheck disable=SC2034
-  TUI_USE_GUM=0
-
+  TUI_USE_CURSES=0
   [[ "$no_tui" -eq 1 ]] && return 0
   [[ -t 0 && -t 1 ]] || return 0
-
-  export PATH="${HOME}/.local/bin:${PATH}"
-  if command -v gum >/dev/null 2>&1; then
+  if command -v python3 >/dev/null 2>&1 && python3 -c "import curses" >/dev/null 2>&1; then
     # shellcheck disable=SC2034
-    TUI_USE_GUM=1
-    return 0
-  fi
-
-  echo "Installing 'gum' TUI to ${HOME}/.local/bin (falls back to CLI menu if unavailable)..."
-  if command -v pacman >/dev/null 2>&1; then
-    sudo pacman -Sy --noconfirm gum >/dev/null 2>&1 || true
-  fi
-
-  if ! command -v gum >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 && command -v tar >/dev/null 2>&1; then
-    local arch=""
-    case "$(uname -m)" in
-      x86_64|amd64) arch="Linux_x86_64" ;;
-      aarch64|arm64) arch="Linux_arm64" ;;
-    esac
-    if [[ -n "$arch" ]]; then
-      local ver="v2.0.2"
-      local latest_tag=""
-      latest_tag="$(curl -fsSL https://api.github.com/repos/charmbracelet/gum/releases/latest 2>/dev/null | sed -n 's/.*"tag_name": "\([^"]*\)".*/\1/p' | head -n1 || true)"
-      [[ -n "$latest_tag" ]] && ver="$latest_tag"
-      local ver_no_v="${ver#v}"
-      local url="https://github.com/charmbracelet/gum/releases/download/${ver}/gum_${ver_no_v}_${arch}.tar.gz"
-      local tmp_dir=""
-      tmp_dir="$(mktemp -d)"
-      if curl -fsSL "$url" -o "${tmp_dir}/gum.tar.gz" 2>/dev/null && tar -xzf "${tmp_dir}/gum.tar.gz" -C "$tmp_dir" 2>/dev/null; then
-        local bin_path=""
-        bin_path="$(find "$tmp_dir" -type f -name gum 2>/dev/null | head -n1 || true)"
-        if [[ -n "$bin_path" ]]; then
-          mkdir -p "${HOME}/.local/bin"
-          cp "$bin_path" "${HOME}/.local/bin/gum"
-          chmod +x "${HOME}/.local/bin/gum"
-        fi
-      fi
-      rm -rf "$tmp_dir"
-    fi
-  fi
-
-  if command -v gum >/dev/null 2>&1; then
-    # shellcheck disable=SC2034
-    TUI_USE_GUM=1
+    TUI_USE_CURSES=1
   fi
 }

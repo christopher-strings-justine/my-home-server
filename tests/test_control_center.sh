@@ -33,6 +33,7 @@ assert_contains "${WORK_DIR}/generated/Caddyfile" 'reverse_proxy glance:8080'
 assert_contains "${WORK_DIR}/generated/Caddyfile" 'reverse_proxy rclone:5572'
 assert_contains "${WORK_DIR}/generated/Caddyfile" 'handle /admin*'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Hot News'
+assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: clock'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: calendar'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: weather'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: server-stats'
@@ -68,9 +69,57 @@ assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'first-day-of-week: su
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'subreddit: homelab'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'The Verge'
 
-echo "3) Testing archinstall interactive menu (--no-tui) dry-run and --print-qr..."
+echo "3) Testing archinstall interactive menu (--no-tui) dry-run, --print-qr, and tui.py self-test..."
 (
   cd "$WORK_DIR"
+  python3 -m py_compile "${WORK_DIR}/lib/tui.py"
+  cat <<'EOF' > "${WORK_DIR}/tui_state.json"
+{
+  "DASHBOARD": "glance",
+  "APPS_LIST": "caddy,pihole",
+  "HOMELAB_DOMAIN": "home.arpa",
+  "WRITE_HOSTS_MODE": "prompt",
+  "HOST_IP": "10.0.0.10",
+  "HOMELAB_SUBNET": "172.28.0.0/24",
+  "GLANCE_PORT": "3000",
+  "CADDY_HTTP_PORT": "80",
+  "CADDY_HTTPS_PORT": "443",
+  "PIHOLE_PORT": "8080",
+  "PIHOLE_DNS_PORT": "53",
+  "JELLYFIN_PORT": "8096",
+  "NAVIDROME_PORT": "4533",
+  "RCLONE_PORT": "5572",
+  "SCRUTINY_PORT": "8086",
+  "GLANCE_WEATHER_LOCATION": "Bengaluru, India",
+  "GLANCE_WEATHER_LABEL": "Asia/India/Karnataka/Bengaluru",
+  "GLANCE_WEATHER_UNITS": "metric",
+  "GLANCE_HOUR_FORMAT": "24h",
+  "GLANCE_FIRST_DAY": "monday",
+  "GLANCE_NEWS_FEEDS": "world+tech",
+  "GLANCE_SUBREDDITS": "technology,science",
+  "JELLYFIN_API_KEY": "",
+  "NAVIDROME_USER": "",
+  "NAVIDROME_PASS": "",
+  "JELLYFIN_MEDIA_DIR": "./data/media",
+  "NAVIDROME_MUSIC_DIR": "./data/music",
+  "NAVIDROME_PLAYLISTS_DIR": "./data/playlists",
+  "CLOUD_DATA_DIR": "./data/cloud",
+  "TZ_VAL": "UTC",
+  "PUID": "1000",
+  "PGID": "1000",
+  "TAILSCALE_MODE": "skip",
+  "TAILSCALE_USE_QR": "0",
+  "TAILSCALE_SSH": "0",
+  "TAILSCALE_AUTHKEY": "",
+  "TAILSCALE_SERVE_MODE": "prompt",
+  "LAZYDOCKER_MODE": "skip",
+  "PIHOLE_PASSWORD": "",
+  "RCLONE_USER": "admin",
+  "RCLONE_PASS": "",
+  "QR_LOGIN_ENABLED": "1"
+}
+EOF
+  python3 "${WORK_DIR}/lib/tui.py" --state-file "${WORK_DIR}/tui_state.json" --self-test
   printf '8\nd\n' | ./install.sh --no-tui >/dev/null
   ./install.sh --print-qr > "${WORK_DIR}/qr.txt"
   assert_contains "${WORK_DIR}/qr.txt" 'Glance Dashboard'

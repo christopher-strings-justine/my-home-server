@@ -136,6 +136,9 @@ pages:
     columns:
       - size: small
         widgets:
+          - type: clock
+            hour-format: ${GLANCE_HOUR_FORMAT}
+
           - type: calendar
             first-day-of-week: ${GLANCE_FIRST_DAY}
 

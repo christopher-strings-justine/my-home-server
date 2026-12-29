@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Archinstall-style TUI menu (Charm 'gum' with numbered CLI fallback)
+# Interactive menu controller: dispatches to 1/4-3/4 curses split TUI (lib/tui.py)
+# on interactive TTYs, or falls back to the plain numbered CLI menu (--no-tui / non-TTY).
 
 service_is_selected() {
   local svc="$1"
@@ -27,50 +28,7 @@ toggle_service() {
   APPS_LIST="$(IFS=','; echo "${out[*]:-}")"
 }
 
-tui_input() {
-  local label="$1"
-  local current="$2"
-  local is_secret="${3:-0}"
-  if [[ "${TUI_USE_GUM:-0}" -eq 1 ]]; then
-    local res=""
-    if [[ "$is_secret" -eq 1 ]]; then
-      if res="$(gum input --password --header "$label" --placeholder "Leave empty to keep/auto-generate")"; then
-        printf '%s' "$res"
-        return 0
-      fi
-    else
-      if res="$(gum input --header "$label" --value "$current")"; then
-        printf '%s' "$res"
-        return 0
-      fi
-    fi
-    printf '%s' "$current"
-    return 0
-  fi
-
-  if [[ "$is_secret" -eq 1 ]]; then
-    local p1=""
-    read -r -s -p "${label}: " p1
-    echo >&2
-    printf '%s' "$p1"
-  else
-    prompt_with_default "$label" "$current"
-  fi
-}
-
 menu_dashboard() {
-  if [[ "${TUI_USE_GUM:-0}" -eq 1 ]]; then
-    local pick=""
-    pick="$(gum choose --header "1) Select Dashboard (current: ${DASHBOARD})" \
-      --selected="$DASHBOARD" \
-      "glance" \
-      "homarr" \
-      "homer" \
-      "none")" || return 0
-    [[ -n "$pick" ]] && DASHBOARD="$pick"
-    return 0
-  fi
-
   echo ""
   echo "=== 1) Select Dashboard ==="
   echo "  1) glance  (3-column Home: Hot News, Jellyfin Videos, Navidrome Music, Weather) [default]"
@@ -89,34 +47,6 @@ menu_dashboard() {
 }
 
 menu_services() {
-  if [[ "${TUI_USE_GUM:-0}" -eq 1 ]]; then
-    local preselected=""
-    local -a keys=("caddy" "pihole" "jellyfin" "navidrome" "scrutiny" "rclone")
-    local k
-    for k in "${keys[@]}"; do
-      if service_is_selected "$k"; then
-        if [[ -n "$preselected" ]]; then
-          preselected="${preselected},${k}"
-        else
-          preselected="${k}"
-        fi
-      fi
-    done
-
-    local chosen=""
-    if chosen="$(gum choose --no-limit \
-      --header "2) Toggle Services (Space/Tab to check, Enter to confirm; strictly ONLY checked run)" \
-      --selected="${preselected}" \
-      "caddy" "pihole" "jellyfin" "navidrome" "scrutiny" "rclone")"; then
-      local -a picked=()
-      while IFS= read -r k; do
-        [[ -n "$k" ]] && picked+=("$k")
-      done <<< "$chosen"
-      APPS_LIST="$(IFS=','; echo "${picked[*]:-}")"
-    fi
-    return 0
-  fi
-
   while true; do
     echo ""
     echo "=== 2) Toggle Services (strictly ONLY checked items will run) ==="
@@ -158,38 +88,6 @@ menu_local_dns() {
     local hosts_mode="prompt"
     [[ "$WRITE_HOSTS_MODE" == "enable" ]] && hosts_mode="yes (/etc/hosts)"
     [[ "$WRITE_HOSTS_MODE" == "skip" ]] && hosts_mode="no"
-
-    if [[ "${TUI_USE_GUM:-0}" -eq 1 ]]; then
-      local pick=""
-      pick="$(gum choose --header "3) Free Local-Only DNS (current: ${HOMELAB_DOMAIN} | hosts: ${hosts_mode})" \
-        "Preset: home.arpa (recommended)" \
-        "Preset: mylab.lan" \
-        "Preset: homelab.local" \
-        "Custom any-name domain" \
-        "Disable custom DNS (localhost)" \
-        "Toggle /etc/hosts fallback (${hosts_mode})" \
-        "Back")" || return 0
-      case "$pick" in
-        "Preset: home.arpa (recommended)") HOMELAB_DOMAIN="home.arpa"; DOMAIN_EXPLICIT=1 ;;
-        "Preset: mylab.lan") HOMELAB_DOMAIN="mylab.lan"; DOMAIN_EXPLICIT=1 ;;
-        "Preset: homelab.local") HOMELAB_DOMAIN="homelab.local"; DOMAIN_EXPLICIT=1 ;;
-        "Custom any-name domain")
-          HOMELAB_DOMAIN="$(tui_input "Enter custom free local domain (e.g. nas.arpa)" "$HOMELAB_DOMAIN")"
-          DOMAIN_EXPLICIT=1
-          ;;
-        "Disable custom DNS (localhost)") HOMELAB_DOMAIN="localhost"; DOMAIN_EXPLICIT=1 ;;
-        "Toggle /etc/hosts fallback"*)
-          if [[ "$WRITE_HOSTS_MODE" == "enable" ]]; then
-            WRITE_HOSTS_MODE="skip"
-          else
-            WRITE_HOSTS_MODE="enable"
-          fi
-          ;;
-        "Back") return 0 ;;
-      esac
-      continue
-    fi
-
     echo ""
     echo "=== 3) Free Local-Only DNS (No Paid Domain Required) ==="
     echo "  Current domain: ${HOMELAB_DOMAIN}"
@@ -225,42 +123,12 @@ menu_local_dns() {
 
 menu_network() {
   while true; do
-    if [[ "${TUI_USE_GUM:-0}" -eq 1 ]]; then
-      local pick=""
-      pick="$(gum choose --header "4) Network, Host IP & Ports" \
-        "Host IP: ${HOST_IP}" \
-        "Docker Subnet: ${HOMELAB_SUBNET}" \
-        "Dashboard Ports: Glance=${GLANCE_PORT}, Homarr=${HOMARR_PORT}, Homer=${HOMER_PORT}" \
-        "Service Ports: Caddy=${CADDY_HTTP_PORT}/${CADDY_HTTPS_PORT}, Pi-hole=${PIHOLE_PORT}, Jellyfin=${JELLYFIN_PORT}, Navidrome=${NAVIDROME_PORT}, Rclone=${RCLONE_PORT}, Scrutiny=${SCRUTINY_PORT}" \
-        "Back")" || return 0
-      case "$pick" in
-        "Host IP:"*) HOST_IP="$(tui_input "Host LAN or Tailscale IP" "$HOST_IP")" ;;
-        "Docker Subnet:"*) HOMELAB_SUBNET="$(tui_input "homelab_net CIDR subnet" "$HOMELAB_SUBNET")" ;;
-        "Dashboard Ports:"*)
-          GLANCE_PORT="$(tui_input "Glance port" "$GLANCE_PORT")"
-          HOMARR_PORT="$(tui_input "Homarr port" "$HOMARR_PORT")"
-          HOMER_PORT="$(tui_input "Homer port" "$HOMER_PORT")"
-          ;;
-        "Service Ports:"*)
-          CADDY_HTTP_PORT="$(tui_input "Caddy HTTP port" "$CADDY_HTTP_PORT")"
-          CADDY_HTTPS_PORT="$(tui_input "Caddy HTTPS port" "$CADDY_HTTPS_PORT")"
-          PIHOLE_PORT="$(tui_input "Pi-hole web port" "$PIHOLE_PORT")"
-          JELLYFIN_PORT="$(tui_input "Jellyfin port" "$JELLYFIN_PORT")"
-          NAVIDROME_PORT="$(tui_input "Navidrome port" "$NAVIDROME_PORT")"
-          RCLONE_PORT="$(tui_input "Rclone WebUI port" "$RCLONE_PORT")"
-          SCRUTINY_PORT="$(tui_input "Scrutiny port" "$SCRUTINY_PORT")"
-          ;;
-        "Back") return 0 ;;
-      esac
-      continue
-    fi
-
     echo ""
     echo "=== 4) Network, Host IP & Ports ==="
     echo "  1) Host IP           : ${HOST_IP}"
     echo "  2) Docker Subnet     : ${HOMELAB_SUBNET}"
     echo "  3) Dashboard Ports   : Glance=${GLANCE_PORT}, Homarr=${HOMARR_PORT}, Homer=${HOMER_PORT}"
-    echo "  4) Service Ports     : Caddy=${CADDY_HTTP_PORT}/${CADDY_HTTPS_PORT}, Pi-hole=${PIHOLE_PORT}, Jellyfin=${JELLYFIN_PORT}, Navidrome=${NAVIDROME_PORT}, Rclone=${RCLONE_PORT}, Scrutiny=${SCRUTINY_PORT}"
+    echo "  4) Service Ports     : Caddy=${CADDY_HTTP_PORT}/${CADDY_HTTPS_PORT}, Pi-hole=${PIHOLE_PORT} (DNS ${PIHOLE_DNS_PORT}), Jellyfin=${JELLYFIN_PORT}, Navidrome=${NAVIDROME_PORT}, Rclone=${RCLONE_PORT}, Scrutiny=${SCRUTINY_PORT}"
     echo "  b) Back"
     local choice
     read -r -p "Select option: " choice
@@ -277,6 +145,7 @@ menu_network() {
         CADDY_HTTP_PORT="$(prompt_with_default "Caddy HTTP port" "$CADDY_HTTP_PORT")"
         CADDY_HTTPS_PORT="$(prompt_with_default "Caddy HTTPS port" "$CADDY_HTTPS_PORT")"
         PIHOLE_PORT="$(prompt_with_default "Pi-hole web port" "$PIHOLE_PORT")"
+        PIHOLE_DNS_PORT="$(prompt_with_default "Pi-hole DNS port" "$PIHOLE_DNS_PORT")"
         JELLYFIN_PORT="$(prompt_with_default "Jellyfin port" "$JELLYFIN_PORT")"
         NAVIDROME_PORT="$(prompt_with_default "Navidrome port" "$NAVIDROME_PORT")"
         RCLONE_PORT="$(prompt_with_default "Rclone WebUI port" "$RCLONE_PORT")"
@@ -286,79 +155,58 @@ menu_network() {
   done
 }
 
+cli_worldwide_location_search() {
+  local q=""
+  q="$(prompt_with_default "Search worldwide (Continent/Country/State/City or city name)" "")"
+  if command -v python3 >/dev/null 2>&1; then
+    local picked=""
+    picked="$(python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import tui
+res = tui.search_locations_worldwide(sys.argv[2])[:15]
+for i, r in enumerate(res, 1):
+    sys.stderr.write(f"  {i}) {r[\"label\"]}\n")
+if not res:
+    sys.exit(0)
+' "${ROOT_DIR}/lib" "$q" 2>&1 >/dev/tty || true)"
+    printf '%s\n' "$picked"
+  fi
+  local custom=""
+  custom="$(prompt_with_default "Enter Continent/Country/State/City (or City, Country)" "$GLANCE_WEATHER_LOCATION")"
+  if [[ "$custom" == */* ]]; then
+    GLANCE_WEATHER_LABEL="$custom"
+    local city="${custom##*/}"
+    local rest="${custom#*/}"
+    local country="${rest%%/*}"
+    GLANCE_WEATHER_LOCATION="${city}, ${country}"
+  else
+    GLANCE_WEATHER_LABEL="$custom"
+    GLANCE_WEATHER_LOCATION="$custom"
+  fi
+}
+
 menu_glance_widgets() {
   while true; do
     local jf_state="unset" nd_state="unset"
     [[ -n "$JELLYFIN_API_KEY" ]] && jf_state="configured"
     [[ -n "$NAVIDROME_USER" && -n "$NAVIDROME_PASS" ]] && nd_state="configured (${NAVIDROME_USER})"
-
-    if [[ "${TUI_USE_GUM:-0}" -eq 1 ]]; then
-      local pick=""
-      pick="$(gum choose --header "5) Glance Widgets & Locations" \
-        "Weather Location: ${GLANCE_WEATHER_LOCATION}" \
-        "Weather Units: ${GLANCE_WEATHER_UNITS}" \
-        "Clock & Calendar: ${GLANCE_HOUR_FORMAT}, starts ${GLANCE_FIRST_DAY}" \
-        "Hot News Feeds: ${GLANCE_NEWS_FEEDS}" \
-        "Reddit Communities: ${GLANCE_SUBREDDITS}" \
-        "Jellyfin Videos API Key: ${jf_state}" \
-        "Navidrome Music Login: ${nd_state}" \
-        "Back")" || return 0
-      case "$pick" in
-        "Weather Location:"*) GLANCE_WEATHER_LOCATION="$(tui_input "City/Region for Weather widget" "$GLANCE_WEATHER_LOCATION")" ;;
-        "Weather Units:"*)
-          if [[ "$GLANCE_WEATHER_UNITS" == "metric" ]]; then
-            GLANCE_WEATHER_UNITS="imperial"
-          else
-            GLANCE_WEATHER_UNITS="metric"
-          fi
-          ;;
-        "Clock & Calendar:"*)
-          if [[ "$GLANCE_HOUR_FORMAT" == "24h" ]]; then
-            GLANCE_HOUR_FORMAT="12h"
-          else
-            GLANCE_HOUR_FORMAT="24h"
-          fi
-          if [[ "$GLANCE_FIRST_DAY" == "monday" ]]; then
-            GLANCE_FIRST_DAY="sunday"
-          else
-            GLANCE_FIRST_DAY="monday"
-          fi
-          ;;
-        "Hot News Feeds:"*)
-          local n_pick=""
-          n_pick="$(gum choose --header "Select Hot News preset or enter custom RSS URL" \
-            "world+tech" "tech" "world" "Custom RSS URL")" || true
-          case "$n_pick" in
-            "Custom RSS URL") GLANCE_NEWS_FEEDS="$(tui_input "Enter RSS/Atom feed URL (https://...)" "$GLANCE_NEWS_FEEDS")" ;;
-            world+tech|tech|world) GLANCE_NEWS_FEEDS="$n_pick" ;;
-          esac
-          ;;
-        "Reddit Communities:"*) GLANCE_SUBREDDITS="$(tui_input "Comma-separated subreddits" "$GLANCE_SUBREDDITS")" ;;
-        "Jellyfin Videos API Key:"*) JELLYFIN_API_KEY="$(tui_input "Jellyfin API Key" "$JELLYFIN_API_KEY" 1)" ;;
-        "Navidrome Music Login:"*)
-          NAVIDROME_USER="$(tui_input "Navidrome username" "${NAVIDROME_USER:-admin}")"
-          NAVIDROME_PASS="$(tui_input "Navidrome password" "$NAVIDROME_PASS" 1)"
-          ;;
-        "Back") return 0 ;;
-      esac
-      continue
-    fi
-
     echo ""
     echo "=== 5) Glance Widgets & Locations ==="
-    echo "  1) Weather Location  : ${GLANCE_WEATHER_LOCATION} (${GLANCE_WEATHER_UNITS})"
-    echo "  2) Weather Units     : ${GLANCE_WEATHER_UNITS} (metric / imperial)"
-    echo "  3) Clock & Calendar  : ${GLANCE_HOUR_FORMAT}, week starts ${GLANCE_FIRST_DAY}"
-    echo "  4) Hot News Feeds    : ${GLANCE_NEWS_FEEDS} (world+tech / tech / world / custom RSS URL)"
-    echo "  5) Reddit Communities: ${GLANCE_SUBREDDITS}"
-    echo "  6) Jellyfin Videos   : ${jf_state} (Last Played -> Most Viewed)"
-    echo "  7) Navidrome Music   : ${nd_state} (Last Played Music in Market slot)"
+    echo "  1) Weather Location   : ${GLANCE_WEATHER_LABEL:-$GLANCE_WEATHER_LOCATION}"
+    echo "  2) Weather Units      : ${GLANCE_WEATHER_UNITS} (metric / imperial)"
+    echo "  3) Clock Time Format  : ${GLANCE_HOUR_FORMAT} (24h / 12h)"
+    echo "  4) Calendar Start Day : ${GLANCE_FIRST_DAY} (monday / sunday)"
+    echo "  5) Hot News Feeds     : ${GLANCE_NEWS_FEEDS} (world+tech / tech / world / custom RSS URL)"
+    echo "  6) Reddit Communities : ${GLANCE_SUBREDDITS}"
+    echo "  7) Jellyfin Videos    : ${jf_state} (Last Played -> Most Viewed)"
+    echo "  8) Navidrome Music    : ${nd_state} (Last Played Music in Market slot)"
     echo "  b) Back"
     local choice
     read -r -p "Select option: " choice
     case "${choice,,}" in
       b|"") return 0 ;;
-      1) GLANCE_WEATHER_LOCATION="$(prompt_with_default "City/Region for Weather widget" "$GLANCE_WEATHER_LOCATION")" ;;
+      1) cli_worldwide_location_search ;;
       2)
         if [[ "$GLANCE_WEATHER_UNITS" == "metric" ]]; then
           GLANCE_WEATHER_UNITS="imperial"
@@ -372,22 +220,24 @@ menu_glance_widgets() {
         else
           GLANCE_HOUR_FORMAT="24h"
         fi
+        ;;
+      4)
         if [[ "$GLANCE_FIRST_DAY" == "monday" ]]; then
           GLANCE_FIRST_DAY="sunday"
         else
           GLANCE_FIRST_DAY="monday"
         fi
         ;;
-      4)
+      5)
         echo "  Presets: world+tech (BBC/NYT/Ars), tech (Ars/Verge/HN), world (BBC/Guardian/NYT), or paste https://... RSS URL"
         GLANCE_NEWS_FEEDS="$(prompt_with_default "Hot News preset or custom RSS URL" "$GLANCE_NEWS_FEEDS")"
         ;;
-      5) GLANCE_SUBREDDITS="$(prompt_with_default "Comma-separated subreddits" "$GLANCE_SUBREDDITS")" ;;
-      6)
+      6) GLANCE_SUBREDDITS="$(prompt_with_default "Comma-separated subreddits" "$GLANCE_SUBREDDITS")" ;;
+      7)
         read -r -s -p "Enter Jellyfin API key (empty to skip): " JELLYFIN_API_KEY
         echo >&2
         ;;
-      7)
+      8)
         NAVIDROME_USER="$(prompt_with_default "Navidrome username" "${NAVIDROME_USER:-admin}")"
         read -r -s -p "Enter Navidrome password: " NAVIDROME_PASS
         echo >&2
@@ -398,30 +248,6 @@ menu_glance_widgets() {
 
 menu_paths() {
   while true; do
-    if [[ "${TUI_USE_GUM:-0}" -eq 1 ]]; then
-      local pick=""
-      pick="$(gum choose --header "6) Media, Cloud & Runtime Paths" \
-        "Jellyfin Media Dir: ${JELLYFIN_MEDIA_DIR}" \
-        "Navidrome Music Dir: ${NAVIDROME_MUSIC_DIR}" \
-        "Navidrome Playlists Dir: ${NAVIDROME_PLAYLISTS_DIR}" \
-        "Rclone Cloud Data Dir: ${CLOUD_DATA_DIR}" \
-        "Timezone / PUID / PGID: ${TZ_VAL} / ${PUID}:${PGID}" \
-        "Back")" || return 0
-      case "$pick" in
-        "Jellyfin Media Dir:"*) JELLYFIN_MEDIA_DIR="$(tui_input "Jellyfin media directory" "$JELLYFIN_MEDIA_DIR")" ;;
-        "Navidrome Music Dir:"*) NAVIDROME_MUSIC_DIR="$(tui_input "Navidrome music directory" "$NAVIDROME_MUSIC_DIR")" ;;
-        "Navidrome Playlists Dir:"*) NAVIDROME_PLAYLISTS_DIR="$(tui_input "Navidrome playlists directory" "$NAVIDROME_PLAYLISTS_DIR")" ;;
-        "Rclone Cloud Data Dir:"*) CLOUD_DATA_DIR="$(tui_input "Shared cloud storage directory" "$CLOUD_DATA_DIR")" ;;
-        "Timezone / PUID / PGID:"*)
-          TZ_VAL="$(tui_input "Container timezone" "$TZ_VAL")"
-          PUID="$(tui_input "PUID" "$PUID")"
-          PGID="$(tui_input "PGID" "$PGID")"
-          ;;
-        "Back") return 0 ;;
-      esac
-      continue
-    fi
-
     echo ""
     echo "=== 6) Media, Cloud & Runtime Paths ==="
     echo "  1) Jellyfin Media Dir     : ${JELLYFIN_MEDIA_DIR}"
@@ -451,40 +277,6 @@ menu_tailscale() {
   while true; do
     local ak_state="none"
     [[ -n "$TAILSCALE_AUTHKEY" ]] && ak_state="set"
-
-    if [[ "${TUI_USE_GUM:-0}" -eq 1 ]]; then
-      local pick=""
-      pick="$(gum choose --header "7) Tailscale VPN & Caddy HTTPS Serve" \
-        "Tailscale Status: ${TAILSCALE_MODE}" \
-        "Login via Terminal QR (--qr): ${TAILSCALE_USE_QR}" \
-        "Tailscale Auth Key: ${ak_state}" \
-        "Tailscale SSH (--ssh): ${TAILSCALE_SSH}" \
-        "Tailscale HTTPS Serve: ${TAILSCALE_SERVE_MODE}" \
-        "Back")" || return 0
-      case "$pick" in
-        "Tailscale Status:"*)
-          if [[ "$TAILSCALE_MODE" == "enable" ]]; then TAILSCALE_MODE="skip"; else TAILSCALE_MODE="enable"; fi
-          ;;
-        "Login via Terminal QR"*)
-          TAILSCALE_MODE="enable"
-          if [[ "$TAILSCALE_USE_QR" -eq 1 ]]; then TAILSCALE_USE_QR=0; else TAILSCALE_USE_QR=1; fi
-          ;;
-        "Tailscale Auth Key:"*)
-          TAILSCALE_MODE="enable"
-          TAILSCALE_AUTHKEY="$(tui_input "Tailscale auth key" "$TAILSCALE_AUTHKEY" 1)"
-          ;;
-        "Tailscale SSH"*)
-          TAILSCALE_MODE="enable"
-          if [[ "$TAILSCALE_SSH" -eq 1 ]]; then TAILSCALE_SSH=0; else TAILSCALE_SSH=1; fi
-          ;;
-        "Tailscale HTTPS Serve:"*)
-          if [[ "$TAILSCALE_SERVE_MODE" == "enable" ]]; then TAILSCALE_SERVE_MODE="skip"; else TAILSCALE_SERVE_MODE="enable"; fi
-          ;;
-        "Back") return 0 ;;
-      esac
-      continue
-    fi
-
     echo ""
     echo "=== 7) Tailscale VPN & Caddy HTTPS Serve ==="
     echo "  1) Status           : ${TAILSCALE_MODE} (enable / skip)"
@@ -527,31 +319,6 @@ menu_credentials() {
     [[ -n "$RCLONE_PASS" ]] && rc="custom set"
     [[ -n "$JELLYFIN_API_KEY" ]] && jf="set"
     [[ -n "$NAVIDROME_USER" && -n "$NAVIDROME_PASS" ]] && nd="set (${NAVIDROME_USER})"
-
-    if [[ "${TUI_USE_GUM:-0}" -eq 1 ]]; then
-      local pick=""
-      pick="$(gum choose --header "9) Credentials & API Keys" \
-        "Pi-hole Web Password: ${ph}" \
-        "Rclone WebUI User/Pass: user=${RCLONE_USER}, pass=${rc}" \
-        "Jellyfin API Key: ${jf}" \
-        "Navidrome Login: ${nd}" \
-        "Back")" || return 0
-      case "$pick" in
-        "Pi-hole Web Password:"*) PIHOLE_PASSWORD="$(tui_input "Pi-hole web password" "$PIHOLE_PASSWORD" 1)" ;;
-        "Rclone WebUI User/Pass:"*)
-          RCLONE_USER="$(tui_input "Rclone WebUI username" "$RCLONE_USER")"
-          RCLONE_PASS="$(tui_input "Rclone WebUI password" "$RCLONE_PASS" 1)"
-          ;;
-        "Jellyfin API Key:"*) JELLYFIN_API_KEY="$(tui_input "Jellyfin API key" "$JELLYFIN_API_KEY" 1)" ;;
-        "Navidrome Login:"*)
-          NAVIDROME_USER="$(tui_input "Navidrome username" "${NAVIDROME_USER:-admin}")"
-          NAVIDROME_PASS="$(tui_input "Navidrome password" "$NAVIDROME_PASS" 1)"
-          ;;
-        "Back") return 0 ;;
-      esac
-      continue
-    fi
-
     echo ""
     echo "=== 9) Credentials & API Keys ==="
     echo "  1) Pi-hole Web Password   : ${ph}"
@@ -581,6 +348,101 @@ menu_credentials() {
   done
 }
 
+run_curses_split_tui() {
+  local state_file=""
+  state_file="$(mktemp)"
+
+  MHS_DASHBOARD="$DASHBOARD" \
+  MHS_APPS_LIST="$APPS_LIST" \
+  MHS_HOST_IP="$HOST_IP" \
+  MHS_HOMELAB_DOMAIN="$HOMELAB_DOMAIN" \
+  MHS_DOMAIN_EXPLICIT="$DOMAIN_EXPLICIT" \
+  MHS_HOMELAB_SUBNET="$HOMELAB_SUBNET" \
+  MHS_TZ_VAL="$TZ_VAL" \
+  MHS_PUID="$PUID" \
+  MHS_PGID="$PGID" \
+  MHS_TAILSCALE_MODE="$TAILSCALE_MODE" \
+  MHS_TAILSCALE_SERVE_MODE="$TAILSCALE_SERVE_MODE" \
+  MHS_TAILSCALE_AUTHKEY="$TAILSCALE_AUTHKEY" \
+  MHS_TAILSCALE_USE_QR="$TAILSCALE_USE_QR" \
+  MHS_TAILSCALE_SSH="$TAILSCALE_SSH" \
+  MHS_LAZYDOCKER_MODE="$LAZYDOCKER_MODE" \
+  MHS_WRITE_HOSTS_MODE="$WRITE_HOSTS_MODE" \
+  MHS_QR_LOGIN_ENABLED="$QR_LOGIN_ENABLED" \
+  MHS_GLANCE_PORT="$GLANCE_PORT" \
+  MHS_GLANCE_WEATHER_LOCATION="$GLANCE_WEATHER_LOCATION" \
+  MHS_GLANCE_WEATHER_LABEL="$GLANCE_WEATHER_LABEL" \
+  MHS_GLANCE_WEATHER_UNITS="$GLANCE_WEATHER_UNITS" \
+  MHS_GLANCE_HOUR_FORMAT="$GLANCE_HOUR_FORMAT" \
+  MHS_GLANCE_FIRST_DAY="$GLANCE_FIRST_DAY" \
+  MHS_GLANCE_NEWS_FEEDS="$GLANCE_NEWS_FEEDS" \
+  MHS_GLANCE_SUBREDDITS="$GLANCE_SUBREDDITS" \
+  MHS_JELLYFIN_API_KEY="$JELLYFIN_API_KEY" \
+  MHS_NAVIDROME_USER="$NAVIDROME_USER" \
+  MHS_NAVIDROME_PASS="$NAVIDROME_PASS" \
+  MHS_HOMARR_PORT="$HOMARR_PORT" \
+  MHS_HOMER_PORT="$HOMER_PORT" \
+  MHS_PIHOLE_PORT="$PIHOLE_PORT" \
+  MHS_PIHOLE_DNS_PORT="$PIHOLE_DNS_PORT" \
+  MHS_PIHOLE_PASSWORD="$PIHOLE_PASSWORD" \
+  MHS_JELLYFIN_PORT="$JELLYFIN_PORT" \
+  MHS_JELLYFIN_MEDIA_DIR="$JELLYFIN_MEDIA_DIR" \
+  MHS_NAVIDROME_PORT="$NAVIDROME_PORT" \
+  MHS_NAVIDROME_MUSIC_DIR="$NAVIDROME_MUSIC_DIR" \
+  MHS_NAVIDROME_PLAYLISTS_DIR="$NAVIDROME_PLAYLISTS_DIR" \
+  MHS_SCRUTINY_PORT="$SCRUTINY_PORT" \
+  MHS_RCLONE_PORT="$RCLONE_PORT" \
+  MHS_RCLONE_USER="$RCLONE_USER" \
+  MHS_RCLONE_PASS="$RCLONE_PASS" \
+  MHS_CLOUD_DATA_DIR="$CLOUD_DATA_DIR" \
+  MHS_CADDY_HTTP_PORT="$CADDY_HTTP_PORT" \
+  MHS_CADDY_HTTPS_PORT="$CADDY_HTTPS_PORT" \
+  python3 -c '
+import json, os, sys
+prefix = "MHS_"
+data = {k[len(prefix):]: v for k, v in os.environ.items() if k.startswith(prefix)}
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    json.dump(data, f)
+' "$state_file"
+
+  if ! python3 "${ROOT_DIR}/lib/tui.py" --state-file "$state_file"; then
+    rm -f "$state_file"
+    echo "TUI exited."
+    exit 1
+  fi
+
+  local parsed=""
+  parsed="$(python3 -c '
+import json, shlex, sys
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    data = json.load(f)
+for k, v in data.items():
+    print(f"{k}={shlex.quote(str(v))}")
+' "$state_file")"
+  rm -f "$state_file"
+
+  # shellcheck disable=SC2034
+  local _ACTION="quit"
+  eval "$parsed"
+
+  case "${_ACTION:-quit}" in
+    install)
+      # shellcheck disable=SC2034
+      SKIP_UP=0
+      return 0
+      ;;
+    dry)
+      # shellcheck disable=SC2034
+      SKIP_UP=1
+      return 0
+      ;;
+    *)
+      echo "Cancelled."
+      exit 0
+      ;;
+  esac
+}
+
 run_archinstall_menu() {
   if [[ "$DOMAIN_EXPLICIT" -eq 0 && "$HOMELAB_DOMAIN" == "localhost" ]]; then
     HOMELAB_DOMAIN="home.arpa"
@@ -591,69 +453,16 @@ run_archinstall_menu() {
   [[ "$TAILSCALE_MODE" == "prompt" ]] && TAILSCALE_MODE="skip"
   [[ "$LAZYDOCKER_MODE" == "prompt" ]] && LAZYDOCKER_MODE="skip"
 
+  if [[ "${TUI_USE_CURSES:-0}" -eq 1 ]]; then
+    run_curses_split_tui
+    return 0
+  fi
+
   while true; do
     local ts_summary="${TAILSCALE_MODE}"
     [[ "$TAILSCALE_MODE" == "enable" && "$TAILSCALE_USE_QR" -eq 1 ]] && ts_summary="enable (QR login)"
     local qr_summary="enabled"
     [[ "$QR_LOGIN_ENABLED" -eq 0 ]] && qr_summary="disabled"
-
-    if [[ "${TUI_USE_GUM:-0}" -eq 1 ]]; then
-      tput clear 2>/dev/null || true
-      gum style --border rounded --border-foreground 141 --padding "0 2" --margin "1 0" \
-        "my-home-server TUI Setup (archinstall style)" \
-        "Dashboard: ${DASHBOARD} | Services: ${APPS_LIST:-none}" \
-        "Free DNS: ${HOMELAB_DOMAIN} | IP: ${HOST_IP} | Weather: ${GLANCE_WEATHER_LOCATION}"
-
-      local pick=""
-      pick="$(gum choose --header "Use arrow keys + Enter to configure, or choose Install:" \
-        " 1) Dashboard            : ${DASHBOARD}" \
-        " 2) Services             : ${APPS_LIST:-none}" \
-        " 3) Free Local DNS       : ${HOMELAB_DOMAIN}" \
-        " 4) Host IP & Subnet     : ${HOST_IP} (${HOMELAB_SUBNET})" \
-        " 5) Glance Widgets/Locs  : ${GLANCE_WEATHER_LOCATION} (${GLANCE_WEATHER_UNITS}) | News=${GLANCE_NEWS_FEEDS}" \
-        " 6) Media & Cloud Paths  : Media=${JELLYFIN_MEDIA_DIR} | Cloud=${CLOUD_DATA_DIR}" \
-        " 7) Tailscale VPN        : ${ts_summary}" \
-        " 8) LazyDocker Host TUI  : ${LAZYDOCKER_MODE}" \
-        " 9) Credentials & Keys   : Rclone=${RCLONE_USER} | Pi-hole/Jellyfin/Navidrome" \
-        "10) QR Code Logins/Links : ${qr_summary}" \
-        "[Install & Start selected containers]" \
-        "[Dry-run (.env & configs only)]" \
-        "[Quit]")" || { echo "Cancelled."; exit 0; }
-
-      case "$pick" in
-        " 1)"*) menu_dashboard ;;
-        " 2)"*) menu_services ;;
-        " 3)"*) menu_local_dns ;;
-        " 4)"*) menu_network ;;
-        " 5)"*) menu_glance_widgets ;;
-        " 6)"*) menu_paths ;;
-        " 7)"*) menu_tailscale ;;
-        " 8)"*)
-          if [[ "$LAZYDOCKER_MODE" == "enable" ]]; then LAZYDOCKER_MODE="skip"; else LAZYDOCKER_MODE="enable"; fi
-          ;;
-        " 9)"*) menu_credentials ;;
-        "10)"*)
-          if [[ "$QR_LOGIN_ENABLED" -eq 1 ]]; then QR_LOGIN_ENABLED=0; else QR_LOGIN_ENABLED=1; fi
-          ;;
-        "[Install & Start selected containers]")
-          if gum confirm "Enforce ONLY '${DASHBOARD}' + '${APPS_LIST:-none}' and start containers?"; then
-            # shellcheck disable=SC2034
-            SKIP_UP=0
-            return 0
-          fi
-          ;;
-        "[Dry-run (.env & configs only)]")
-          # shellcheck disable=SC2034
-          SKIP_UP=1
-          return 0
-          ;;
-        "[Quit]")
-          echo "Cancelled."
-          exit 0
-          ;;
-      esac
-      continue
-    fi
 
     echo ""
     echo "=========================================================="
@@ -663,8 +472,8 @@ run_archinstall_menu() {
     printf '  2) Services             : %s\n' "${APPS_LIST:-none}"
     printf '  3) Free Local DNS       : %s\n' "$HOMELAB_DOMAIN"
     printf '  4) Host IP & Subnet     : %s (%s)\n' "$HOST_IP" "$HOMELAB_SUBNET"
-    printf '  5) Glance Widgets/Locs  : %s (%s) | News=%s | Reddit=%s\n' \
-      "$GLANCE_WEATHER_LOCATION" "$GLANCE_WEATHER_UNITS" "$GLANCE_NEWS_FEEDS" "$GLANCE_SUBREDDITS"
+    printf '  5) Glance Widgets/Locs  : %s (%s) | Clock=%s | Cal=%s\n' \
+      "${GLANCE_WEATHER_LABEL:-$GLANCE_WEATHER_LOCATION}" "$GLANCE_WEATHER_UNITS" "$GLANCE_HOUR_FORMAT" "$GLANCE_FIRST_DAY"
     printf '  6) Media & Cloud Paths  : Media=%s | Music=%s | Cloud=%s\n' \
       "$JELLYFIN_MEDIA_DIR" "$NAVIDROME_MUSIC_DIR" "$CLOUD_DATA_DIR"
     printf '  7) Tailscale VPN        : %s\n' "$ts_summary"
