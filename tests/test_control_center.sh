@@ -44,6 +44,7 @@ assert_not_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: reddit'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'title: Hot News'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: clock'
 assert_contains "${WORK_DIR}/generated/glance/glance.yml" 'type: calendar'
+[[ ! -d "${WORK_DIR}/generated/homer" ]] || { echo "ASSERTION FAILED: unused generated/homer created for glance" >&2; exit 1; }
 
 echo "2) Testing custom-dns URL_MODE + Pi-hole wildcard DNS..."
 (

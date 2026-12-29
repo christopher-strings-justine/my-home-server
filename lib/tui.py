@@ -667,8 +667,16 @@ def get_docker_cmd(stdscr: Any) -> list[str] | None:
 
 def save_rclone_remote_ini(cfg_dir: str, rname: str, rtype: str, token_json: str, cid: str = "", csec: str = "") -> None:
     """Write remote directly into rclone.conf INI without interactive prompts."""
-    os.makedirs(cfg_dir, exist_ok=True)
+    try:
+        os.makedirs(cfg_dir, exist_ok=True)
+    except PermissionError:
+        subprocess.run(["sudo", "-n", "mkdir", "-p", cfg_dir], check=False)
+        subprocess.run(["sudo", "-n", "chown", "-R", f"{os.getuid()}:{os.getgid()}", cfg_dir], check=False)
+    if os.path.isdir(cfg_dir) and not os.access(cfg_dir, os.W_OK):
+        subprocess.run(["sudo", "-n", "chown", "-R", f"{os.getuid()}:{os.getgid()}", cfg_dir], check=False)
     conf_path = os.path.join(cfg_dir, "rclone.conf")
+    if os.path.exists(conf_path) and not os.access(conf_path, os.W_OK):
+        subprocess.run(["sudo", "-n", "chown", f"{os.getuid()}:{os.getgid()}", conf_path], check=False)
     cp = configparser.RawConfigParser()
     if os.path.exists(conf_path):
         cp.read(conf_path, encoding="utf-8")

@@ -63,7 +63,17 @@ ensure_dir() {
   local dir="$1"
   dir="$(normalize_path "$dir")"
   if [[ ! -d "$dir" ]]; then
-    mkdir -p "$dir"
+    if ! mkdir -p "$dir" 2>/dev/null; then
+      if command -v sudo >/dev/null 2>&1 && { [[ -t 0 ]] || sudo -n true 2>/dev/null; }; then
+        sudo mkdir -p "$dir"
+        sudo chown "$(id -u):$(id -g)" "$dir"
+      else
+        mkdir -p "$dir"
+      fi
+    fi
+  fi
+  if [[ -d "$dir" && ! -w "$dir" ]] && command -v sudo >/dev/null 2>&1 && { [[ -t 0 ]] || sudo -n true 2>/dev/null; }; then
+    sudo chown "$(id -u):$(id -g)" "$dir"
   fi
   printf '%s' "$dir"
 }

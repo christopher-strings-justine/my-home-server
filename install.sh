@@ -272,6 +272,9 @@ build_profiles_and_env() {
     fi
   fi
 
+  ensure_dir "${ROOT_DIR}/data" >/dev/null
+  ensure_dir "${ROOT_DIR}/generated" >/dev/null
+
   PIHOLE_DNS_BIND_IP="0.0.0.0"
   if [[ ",${COMPOSE_PROFILES}," == *",pihole,"* ]]; then
     ensure_dir "$PIHOLE_ETC_DIR" >/dev/null
