@@ -1,0 +1,188 @@
+services:
+  glance:
+    image: glanceapp/glance:v0.8.4
+    container_name: glance
+    profiles: ["glance"]
+    restart: unless-stopped
+    ports:
+      - "${DASHBOARD_BIND_IP:-0.0.0.0}:${GLANCE_PORT:-3000}:8080"
+    volumes:
+      - ./generated/glance:/app/config:ro
+    networks:
+      - homelab_net
+
+  homarr:
+    image: ghcr.io/homarr-labs/homarr:v1.14.0
+    container_name: homarr
+    profiles: ["homarr"]
+    restart: unless-stopped
+    ports:
+      - "${DASHBOARD_BIND_IP:-0.0.0.0}:${HOMARR_PORT:-7575}:7575"
+    environment:
+      SECRET_ENCRYPTION_KEY: "${HOMARR_ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}"
+    volumes:
+      - ./data/homarr:/appdata
+    networks:
+      - homelab_net
+
+  homer:
+    image: b4bz/homer:v25.03.2
+    container_name: homer
+    profiles: ["homer"]
+    restart: unless-stopped
+    ports:
+      - "${DASHBOARD_BIND_IP:-0.0.0.0}:${HOMER_PORT:-8085}:8080"
+    environment:
+      INIT_ASSETS: "0"
+    volumes:
+      - ./generated/homer:/www/assets:ro
+    networks:
+      - homelab_net
+
+  caddy:
+    image: caddy:2.9.1-alpine
+    container_name: caddy
+    profiles: ["caddy"]
+    restart: unless-stopped
+    ports:
+      - "${CADDY_HTTP_PORT:-80}:80"
+      - "${CADDY_HTTPS_PORT:-443}:443"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    volumes:
+      - ./generated/Caddyfile:/etc/caddy/Caddyfile:ro
+      - "${CADDY_DATA_DIR:-./data/caddy/data}:/data"
+      - ./data/caddy/config:/config
+    networks:
+      - homelab_net
+
+  pihole:
+    image: pihole/pihole:2025.03.0
+    container_name: pihole
+    profiles: ["pihole"]
+    restart: unless-stopped
+    ports:
+      - "${PIHOLE_DNS_BIND_IP:-0.0.0.0}:${PIHOLE_DNS_PORT:-53}:53/tcp"
+      - "${PIHOLE_DNS_BIND_IP:-0.0.0.0}:${PIHOLE_DNS_PORT:-53}:53/udp"
+      - "${SERVICE_BIND_IP:-0.0.0.0}:${PIHOLE_PORT:-8080}:80/tcp"
+    environment:
+      TZ: "${TZ:-UTC}"
+      FTLCONF_webserver_api_password: "${PIHOLE_PASSWORD:-}"
+      FTLCONF_dns_listeningMode: "${PIHOLE_LISTENING_MODE:-all}"
+      FTLCONF_misc_etc_dnsmasq_d: "true"
+    volumes:
+      - "${PIHOLE_ETC_DIR:-./data/pihole/etc-pihole}:/etc/pihole"
+      - "${PIHOLE_DNSMASQ_DIR:-./data/pihole/etc-dnsmasq.d}:/etc/dnsmasq.d"
+    healthcheck:
+      test: ["CMD", "dig", "+short", "@127.0.0.1", "pi.hole"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - homelab_net
+
+  jellyfin:
+    image: jellyfin/jellyfin:10.10.6
+    container_name: jellyfin
+    profiles: ["jellyfin"]
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    ports:
+      - "${SERVICE_BIND_IP:-0.0.0.0}:${JELLYFIN_PORT:-8096}:8096"
+    environment:
+      TZ: "${TZ:-UTC}"
+      JELLYFIN_PublishedServerUrl: "${JELLYFIN_PUBLISHED_URL:-http://localhost:8096}"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8096/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    volumes:
+      - ./data/jellyfin/config:/config
+      - ./data/jellyfin/cache:/cache
+      - "${JELLYFIN_MEDIA_DIR:-./data/media}:/media:ro"
+      - "${CLOUD_DATA_DIR:-./data/cloud}:/cloud:ro"
+    networks:
+      - homelab_net
+
+  navidrome:
+    image: deluan/navidrome:0.55.2
+    container_name: navidrome
+    profiles: ["navidrome"]
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    ports:
+      - "${SERVICE_BIND_IP:-0.0.0.0}:${NAVIDROME_PORT:-4533}:4533"
+    environment:
+      ND_SCANSCHEDULE: "${ND_SCANSCHEDULE:-1h}"
+      ND_LOGLEVEL: "${ND_LOGLEVEL:-info}"
+      ND_SESSIONTIMEOUT: "${ND_SESSIONTIMEOUT:-24h}"
+      ND_BASEURL: "${ND_BASEURL:-}"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:4533/ping || curl -fsS http://127.0.0.1:4533/ping >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    volumes:
+      - ./data/navidrome:/data
+      - "${NAVIDROME_MUSIC_DIR:-./data/music}:/music:ro"
+      - "${NAVIDROME_PLAYLISTS_DIR:-./data/playlists}:/playlists:ro"
+      - "${CLOUD_DATA_DIR:-./data/cloud}:/cloud:ro"
+    networks:
+      - homelab_net
+
+  scrutiny:
+    image: ghcr.io/analogj/scrutiny:v0.8.1-omnibus
+    container_name: scrutiny
+    profiles: ["scrutiny"]
+    restart: unless-stopped
+    cap_add:
+      - SYS_RAWIO
+    ports:
+      - "${SERVICE_BIND_IP:-127.0.0.1}:${SCRUTINY_PORT:-8086}:8080"
+    volumes:
+      - /run/udev:/run/udev:ro
+      - ./data/scrutiny/config:/opt/scrutiny/config
+      - ./data/scrutiny/influxdb:/opt/scrutiny/influxdb
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/api/health || exit 1"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+    networks:
+      - homelab_net
+
+  rclone:
+    image: rclone/rclone:1.69.1
+    container_name: rclone
+    profiles: ["rclone"]
+    restart: unless-stopped
+    command:
+      - rcd
+      - --rc-web-gui
+      - --rc-addr=:5572
+      - --rc-user=${RCLONE_USER:-admin}
+      - --rc-pass=${RCLONE_PASS:-changeme}
+      - --rc-web-gui-no-open-browser
+    ports:
+      - "${SERVICE_BIND_IP:-0.0.0.0}:${RCLONE_PORT:-5572}:5572"
+    volumes:
+      - ./data/rclone/config:/config/rclone
+      - "${CLOUD_DATA_DIR:-./data/cloud}:/data:shared"
+    networks:
+      - homelab_net
+
+networks:
+  homelab_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: "${HOMELAB_SUBNET:-172.28.0.0/24}"

@@ -48,6 +48,17 @@ validate_uint() {
   [[ "$val" =~ ^[0-9]+$ ]]
 }
 
+generate_random_secret() {
+  local bytes="${1:-16}"
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex "$bytes"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c "import secrets; print(secrets.token_hex(${bytes}))"
+  else
+    head -c "$bytes" /dev/urandom | od -An -tx1 | tr -d ' \n'
+  fi
+}
+
 ensure_dir() {
   local dir="$1"
   local non_interactive="${2:-0}"
@@ -87,8 +98,10 @@ prompt_with_default() {
 prompt_yes_no() {
   local prompt="$1"
   local default_ans="${2:-Y}"
+  local hint="Y/n"
+  [[ "$default_ans" =~ ^[Nn]$ ]] && hint="y/N"
   local ans
-  read -r -p "$prompt [Y/n]: " ans
+  read -r -p "$prompt [$hint]: " ans
   if [[ -z "$ans" ]]; then
     [[ "$default_ans" =~ ^[Yy]$ ]]
   else
@@ -118,13 +131,10 @@ prompt_password_confirm() {
 }
 
 DOCKER_COMPOSE_CMD=(docker compose)
+DOCKER_CMD=(docker)
 
 ensure_dependencies() {
-  local need_git="${1:-0}"
   local missing=()
-  if [[ "$need_git" -eq 1 ]] && ! command -v git >/dev/null 2>&1; then
-    missing+=("git")
-  fi
   if ! command -v docker >/dev/null 2>&1; then
     missing+=("docker")
   fi
@@ -132,13 +142,13 @@ ensure_dependencies() {
   if [[ ${#missing[@]} -gt 0 ]]; then
     echo "Missing required tools: ${missing[*]}"
     if command -v apt-get >/dev/null 2>&1; then
-      sudo apt-get update && sudo apt-get install -y git docker.io docker-compose-v2 || sudo apt-get install -y git docker.io docker-compose-plugin
+      sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 || sudo apt-get install -y docker.io docker-compose-plugin
     elif command -v pacman >/dev/null 2>&1; then
-      sudo pacman -Sy --noconfirm git docker docker-compose
+      sudo pacman -Sy --noconfirm docker docker-compose
     elif command -v dnf >/dev/null 2>&1; then
-      sudo dnf install -y git docker docker-compose-plugin
+      sudo dnf install -y docker docker-compose-plugin
     elif command -v zypper >/dev/null 2>&1; then
-      sudo zypper install -y git docker docker-compose
+      sudo zypper install -y docker docker-compose
     else
       echo "Error: Unsupported package manager. Please install ${missing[*]} manually." >&2
       return 1
@@ -152,8 +162,9 @@ ensure_dependencies() {
 }
 
 ensure_docker_running() {
-  ensure_dependencies "${1:-0}"
+  ensure_dependencies
   if docker info >/dev/null 2>&1; then
+    DOCKER_CMD=(docker)
     DOCKER_COMPOSE_CMD=(docker compose)
     return 0
   fi
@@ -172,8 +183,10 @@ ensure_docker_running() {
   fi
 
   if docker info >/dev/null 2>&1; then
+    DOCKER_CMD=(docker)
     DOCKER_COMPOSE_CMD=(docker compose)
   elif sudo docker info >/dev/null 2>&1; then
+    DOCKER_CMD=(sudo docker)
     DOCKER_COMPOSE_CMD=(sudo docker compose)
     echo "Note: Using 'sudo docker compose' (run 'sudo usermod -aG docker \$USER' and re-login for rootless access)."
   else
@@ -186,6 +199,8 @@ quote_env_value() {
   local val="$1"
   val="${val//\\/\\\\}"
   val="${val//\"/\\\"}"
+  val="${val//\$/\\\$}"
+  val="${val//\`/\\\`}"
   printf '"%s"' "$val"
 }
 
@@ -208,4 +223,48 @@ upsert_env_var() {
     END { if (!found) print line }
   ' "$env_file" > "$tmp_file"
   mv "$tmp_file" "$env_file"
+}
+
+setup_tailscale_host() {
+  local auth_key="${1:-}"
+  local non_interactive="${2:-0}"
+
+  if ! command -v tailscale >/dev/null 2>&1; then
+    echo "Installing Tailscale on host..."
+    curl -fsSL https://tailscale.com/install.sh | sh
+  fi
+
+  if ! tailscale status >/dev/null 2>&1; then
+    echo "Connecting host to Tailscale..."
+    if [[ -n "$auth_key" ]]; then
+      sudo tailscale up --auth-key="$auth_key"
+    else
+      sudo tailscale up
+    fi
+  else
+    echo "Tailscale is already connected."
+  fi
+
+  local ts_ip
+  ts_ip="$(tailscale ip -4 2>/dev/null | head -n1 || true)"
+  if [[ -n "$ts_ip" ]]; then
+    echo "Detected Tailscale IPv4: ${ts_ip}"
+  fi
+
+  if [[ "$non_interactive" -eq 0 ]] && prompt_yes_no "Expose dashboard privately over Tailscale HTTPS (tailscale serve)?" "N"; then
+    local serve_port="${3:-3000}"
+    sudo tailscale serve --bg "http://127.0.0.1:${serve_port}" || echo "Warning: tailscale serve failed; ensure HTTPS is enabled in your tailnet." >&2
+  fi
+}
+
+install_lazydocker_host() {
+  if command -v lazydocker >/dev/null 2>&1; then
+    echo "LazyDocker is already installed at $(command -v lazydocker)."
+    return 0
+  fi
+  echo "Installing LazyDocker TUI on host (no Docker container)..."
+  local install_dir="${HOME}/.local/bin"
+  mkdir -p "$install_dir"
+  DIR="$install_dir" curl -fsSL https://raw.githubusercontent.com/jesseduffield/lazydocker/master/scripts/install_update_linux.sh | bash
+  echo "LazyDocker installed to ${install_dir}/lazydocker"
 }

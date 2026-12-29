@@ -1,16 +1,6 @@
 .env
 **/.env
-children/
 generated/
-dashboard/config/
-services/pihole/etc-pihole/
-services/pihole/etc-dnsmasq.d/
-services/scrutiny/config/
-services/scrutiny/influxdb/
+data/
 *.log
-*.manifest
-*.pyc
-__pycache__/
 .DS_Store
-
-advanced.conf

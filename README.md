@@ -1,99 +1,229 @@
+<div align="center">
+
 # my-home-server
 
-## What This Repo Is
+**Unified Docker Compose homelab control center with strict service selection, official dashboards, skippable Tailscale, host LazyDocker TUI, and Rclone cloud storage.**
 
-`my-home-server` is the **parent control center and custom dashboard** for your self-hosted homelab stack.
-
-When you run `./install.sh`, it:
-- Automatically checks/installs `git`, `docker`, and `docker compose` (on `apt`, `pacman`, `dnf`, or `zypper` Linux distros) and starts the Docker daemon if `/var/run/docker.sock` is not running yet.
-- Configures a shared Docker bridge network (`homelab_net`, default IP range `172.28.0.0/24`) so all selected services share one subnet.
-- Clones/updates your selected child repositories (`Dionysus` for Jellyfin, `medusa` for Navidrome, and optionally `net-butler` for Caddy) using each child's `install-parent.sh`.
-- Optionally configures integrated **Pi-hole** and **Scrutiny** S.M.A.R.T. drive telemetry.
-- Automatically builds and configures the custom `my-home-server` dashboard (`dashboard/`) to show:
-  - **Docker container health & live stats** via `/var/run/docker.sock` (status, health, CPU %, RAM, RX/TX network traffic).
-  - **Network health** (direct HTTP/TCP reachability and response latency in ms to each active service's `INTERNAL_URL`).
-  - **Storage drive health** (live `os.statvfs` capacity, used/free, and percentage bars for `/` plus every child's mounted disk path bind-mounted read-only into `/mnt/drives/*`).
-  - **Direct links to each child's native settings/admin panel** (adapted cleanly for `localhost`, `<HOST_IP>`, or `http://<service>.<domain>/<settings>` when `net-butler` is enabled).
-
-Works on Linux from **`bash`, `zsh`, or `fish`** (`#!/usr/bin/env bash`).
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/christopher-strings-justine/my-home-server/actions/workflows/ci.yml/badge.svg)](https://github.com/christopher-strings-justine/my-home-server/actions/workflows/ci.yml)
 
 ---
 
-## How to Install
+**[Overview](#overview)** &nbsp;|&nbsp;
+**[Services](#included-profiles)** &nbsp;|&nbsp;
+**[Quick Start](#quick-start)** &nbsp;|&nbsp;
+**[Script Options & Inputs](#script-options--how-to-give-input)** &nbsp;|&nbsp;
+**[Cloud Disks & Tailscale](#online-cloud-disks-rclone)** &nbsp;|&nbsp;
+**[FAQ](#faq)** &nbsp;|&nbsp;
+**[License](LICENSE)**
 
-```sh
+---
+
+</div>
+
+> **GitHub Tabs:** GitHub automatically displays the **README** tab from this file and the **MIT license** tab from [`LICENSE`](LICENSE) at the top of the repository.
+
+---
+
+## Overview
+
+`my-home-server` consolidates all homelab services into a single profile-gated [`compose.yml`](compose.yml) managed by [`install.sh`](install.sh), [`stop.sh`](stop.sh), and [`uninstall.sh`](uninstall.sh).
+
+### Strict Container Control
+- `install.sh` writes your exact dashboard and service selection to `COMPOSE_PROFILES` in `.env`.
+- Before starting containers, it runs `docker compose --profile '*' down --remove-orphans` on this stack so **no unselected homelab container** can stay running.
+- It **never touches or stops unrelated Docker containers** already running on your host outside `my-home-server`.
+
+---
+
+## Included Profiles
+
+### Dashboards (`--dashboard`)
+Pick **one** dashboard (or `none`):
+
+| Option | Image | Default Port | Notes |
+| --- | --- | --- | --- |
+| `glance` *(default)* | `glanceapp/glance:v0.8.4` | `3000` | Official Glance UI with `server-stats` & dynamic `monitor` widgets |
+| `homarr` | `ghcr.io/homarr-labs/homarr:v1.14.0` | `7575` | Official Homarr dashboard (`HOMARR_ENCRYPTION_KEY` auto-generated) |
+| `homer` | `b4bz/homer:v25.03.2` | `8085` | Lightweight static dashboard generated from selected services |
+| `none` | — | — | Run services headless without any dashboard container |
+
+### Services (`--apps`)
+Select any comma-separated combination:
+
+| Profile | Image | Default Port | Purpose |
+| --- | --- | --- | --- |
+| `caddy` | `caddy:2.9.1-alpine` | `80`, `443` | Reverse proxy (`home.<domain>`, `pihole.<domain>`, `jellyfin.<domain>`, `navidrome.<domain>`, `scrutiny.<domain>`, `cloud.<domain>`); admin bound to `127.0.0.1:2019` |
+| `pihole` | `pihole/pihole:2025.03.0` | `53`, `8080` | Pi-hole v6 DNS ad-blocker (`FTLCONF_misc_etc_dnsmasq_d=true`) |
+| `jellyfin` | `jellyfin/jellyfin:10.10.6` | `8096` | Jellyfin media server (mounts `./data/cloud` read-only at `/cloud`) |
+| `navidrome` | `deluan/navidrome:0.55.2` | `4533` | Navidrome music server (mounts `./data/cloud` read-only at `/cloud`) |
+| `scrutiny` | `ghcr.io/analogj/scrutiny:v0.8.1-omnibus` | `8086` | S.M.A.R.T. disk health telemetry with auto-detected `/dev/*` passthrough |
+| `rclone` | `rclone/rclone:1.69.1` | `5572` | Rclone WebUI + sync/mount for Google Drive, Dropbox, Apple iCloud Drive, OneDrive, S3, etc. |
+
+### Optional Host Tools (No Extra Containers)
+- **Tailscale**: Host-side VPN setup (`tailscale up`, auto-detect tailnet IP, optional `tailscale serve`). Completely skippable.
+- **LazyDocker**: Host-side terminal UI (`lazydocker`) installed to `~/.local/bin/lazydocker` for managing containers.
+
+---
+
+## Quick Start
+
+### Interactive Mode (Guided Prompts)
+```bash
 git clone https://github.com/christopher-strings-justine/my-home-server.git
 cd my-home-server
 ./install.sh
 ```
 
-*(If `my-home-server` already exists in your folder, run `cd my-home-server && git pull && ./install.sh`.)*
+### Non-Interactive Mode (Flags)
+```bash
+./install.sh --non-interactive \
+  --dashboard glance \
+  --apps caddy,pihole,jellyfin,navidrome,rclone \
+  --skip-tailscale \
+  --skip-lazydocker
+```
 
----
-
-## What to Enter at Each Prompt
-
-Ports (`3000`, `8080`, `8096`, `4533`, `80`/`443`, `8086`), `PUID`/`PGID`, timezone, subnet (`172.28.0.0/24`), and internal config directories are auto-configured with sensible defaults (and still overridable via CLI flags). All yes/no prompts default to **Yes (`[Y/n]`)**.
-
-### 1. Shared Parent Prompts (`./install.sh`)
-
-| Prompt | Default | What to Enter |
-|---|---|---|
-| `Host LAN/WLAN IP for home Wi-Fi access [default: <auto-detected>]` | Auto-detected LAN IP | Press `Enter` to use your detected Wi-Fi/LAN IP (works on both `localhost` and from any device on home Wi-Fi using `http://<WLAN_IP>:3000`). |
-| `Include Pi-hole (DNS ad-blocker)? [Y/n]` | `Y` | Press `Enter` (`Y`) to include Pi-hole, or `n` to skip. |
-| `Include Dionysus (Jellyfin media server)? [Y/n]` | `Y` | Press `Enter` (`Y`) to include Jellyfin, or `n` to skip. |
-| `Include medusa (Navidrome music server)? [Y/n]` | `Y` | Press `Enter` (`Y`) to include Navidrome, or `n` to skip. |
-| `Include net-butler (Caddy reverse proxy with subdomains)? [Y/n]` | `Y` | Press `Enter` (`Y`) for Caddy subdomains, or `n` to keep everything on `localhost:<port>`. |
-| `Reverse-proxy base domain [default: localhost]` *(if `net-butler` = Y)* | `localhost` | Press `Enter` for `.localhost` subdomains, or enter your domain. |
-| `Include Scrutiny (optional physical S.M.A.R.T. drive telemetry)? [Y/n]` | `Y` | Press `Enter` (`Y`) to include S.M.A.R.T. monitoring, or `n` to skip. |
-
-### 2. Minimal Per-Child Prompts
-
-- **Pi-hole**: `Pi-hole web admin password [default: auto-generated]` — type a password or press `Enter` to auto-generate.
-- **Dionysus (Jellyfin)**: `Media mount disk path [default: ./media]` — enter your movies/TV mount path (also monitored in dashboard storage health).
-- **medusa (Navidrome)**: `Music library directory or mount path [default: ./music]` and `Playlists directory path [default: ./playlists]`.
-- **net-butler & Scrutiny**: No extra prompts (uses default ports and auto-created config directories).
-- **Missing custom mount directory**: `Directory '...' does not exist. Create it? [Y/n]` — press `Enter` (`Y`) to create it or `n` to abort and fix a typo.
-
----
-
-## Verification
-
-```sh
-./tests/test_control_center.sh
+### Config-Only Dry Generation (Without Starting Docker)
+```bash
+./install.sh --non-interactive --skip-up --skip-tailscale --skip-lazydocker \
+  --dashboard glance --apps jellyfin,rclone
 ```
 
 ---
 
-## Advanced Configuration (`advanced.conf`)
+## Script Options & How to Give Input
 
-On first run, `./install.sh` copies `advanced.conf.example` to `advanced.conf` (git-ignored). To customize ports (`3000`, `8080`, `8096`, `4533`, `80`/`443`), `HOMELAB_SUBNET`, `TZ`, `PUID`/`PGID`, or internal config directories:
+### 1. `./install.sh` — All CLI Options
 
-```sh
-nano advanced.conf
-./install.sh
-```
+| Flag | Expected Input / Type | Default | Description |
+| --- | --- | --- | --- |
+| `--non-interactive` | Flag *(no value)* | Interactive | Skip all prompts and use defaults + passed flags |
+| `--skip-up` | Flag *(no value)* | Starts stack | Generate `.env` and `generated/` configs without starting containers |
+| `--dashboard` | `glance` \| `homarr` \| `homer` \| `none` | `glance` | Choose dashboard container (`none` disables dashboard) |
+| `--apps` | Comma-separated list *(or `""`)* | Interactive | Any of `caddy,pihole,jellyfin,navidrome,scrutiny,rclone` |
+| `--host-ip` | IPv4 address | Auto-detected | LAN or Tailscale IP used in dashboard links & Jellyfin URL |
+| `--domain` | Domain string | `localhost` | Base domain for Caddy subdomains (e.g. `homelab.local`) |
+| `--subnet` | IPv4 CIDR | `172.28.0.0/24` | Docker bridge subnet for `homelab_net` |
+| `--tz` | IANA timezone string | Host timezone | Container timezone (e.g. `Asia/Kolkata`, `UTC`) |
+| `--puid` | Unsigned integer | Current `id -u` | User ID for Jellyfin & Navidrome |
+| `--pgid` | Unsigned integer | Current `id -g` | Group ID for Jellyfin & Navidrome |
+| `--tailscale` | Flag *(no value)* | Prompt | Enable host-side Tailscale installation & login |
+| `--skip-tailscale` | Flag *(no value)* | Prompt | Skip Tailscale setup completely |
+| `--tailscale-authkey` | Tailscale auth key string | Empty | Implies `--tailscale`; passes `--auth-key` to `tailscale up` |
+| `--lazydocker` | Flag *(no value)* | Prompt | Install host-side LazyDocker TUI binary |
+| `--skip-lazydocker` | Flag *(no value)* | Prompt | Skip LazyDocker installation |
+| `--jellyfin-media-dir` | Directory path | `./data/media` | Host media folder mounted to Jellyfin `/media:ro` |
+| `--navidrome-music-dir` | Directory path | `./data/music` | Host music folder mounted to Navidrome `/music:ro` |
+| `--navidrome-playlists-dir` | Directory path | `./data/playlists` | Host playlists folder mounted to Navidrome `/playlists:ro` |
+| `--cloud-data-dir` | Directory path | `./data/cloud` | Shared folder for Rclone sync/mount (`/data` in Rclone, `/cloud:ro` in Jellyfin/Navidrome) |
+| `--rclone-user` | Username string | `admin` | Rclone WebUI HTTP Basic Auth username |
+| `--rclone-pass` | Password string | Auto-generated | Rclone WebUI password (saved in `.env`) |
+| `--pihole-password` | Password string | Auto-generated | Pi-hole web UI password (saved in `.env`) |
+| `-h`, `--help` | Flag *(no value)* | — | Show CLI help message and exit |
 
-See [advanced.conf.example](./advanced.conf.example) for full documentation of every option. CLI flags always take precedence over `advanced.conf`.
+### 2. How to Give Interactive Inputs (`./install.sh`)
+
+When running `./install.sh` without `--non-interactive`:
+- **Numbered menus** (Dashboard): Enter `1` (`glance`), `2` (`homarr`), `3` (`homer`), or `4` (`none`) — or press **Enter** to accept `[default: 1]`. You can also type the name directly (e.g. `homarr`).
+- **Yes/No prompts**:
+  - `[Y/n]` defaults to **Yes** if you press **Enter** (`y` / `Y` = yes, `n` / `N` = no).
+  - `[y/N]` defaults to **No** if you press **Enter** (e.g., Scrutiny, Rclone, Tailscale, LazyDocker default to No unless you type `y`).
+- **Path & domain prompts**: Press **Enter** to keep the `[default: ...]` value, or type an absolute/relative path (if a folder does not exist yet, you will be asked `Create it? [Y/n]`).
+- **Password prompts** (`Rclone WebUI password`): Input is hidden (`read -s`). Press **Enter** immediately to let the installer auto-generate a secure random password and save it to `.env`, or type a password and confirm it.
+
+### 3. `./stop.sh` and `./uninstall.sh` Options
+
+| Script | Flag / Argument | Behavior |
+| --- | --- | --- |
+| `./stop.sh` | `[SERVICE]` or `--all` | Stop all stack containers (default) or a single service (e.g. `./stop.sh jellyfin`) |
+| `./stop.sh` | `--dry-run` | Print the `docker compose stop` command without running it |
+| `./uninstall.sh` | `[SERVICE]` or `--all` | Remove all stack containers, `homelab_net`, `.env`, and `generated/` (or one service: `./uninstall.sh rclone`) |
+| `./uninstall.sh` | `--remove-data` | Also delete internal app state in `./data/{pihole,scrutiny,jellyfin,navidrome,caddy,homarr,rclone}`. **External media, music, and cloud folders outside `./data` are never touched.** |
+| `./uninstall.sh` | `--yes` | Skip confirmation prompts |
+| `./uninstall.sh` | `--dry-run` | Print the `docker compose down` / `rm` command without executing |
 
 ---
 
-## Stopping & Uninstalling
+## Online Cloud Disks (Rclone)
 
-### Stop Containers (`./stop.sh`)
+When `rclone` is enabled (`--apps ...,rclone`):
+1. Open the Rclone WebUI at `http://<host-ip>:5572` (or `http://cloud.<domain>` with Caddy). Check `.env` for the generated `RCLONE_PASS` if you did not set `--rclone-pass`.
+2. Add your cloud accounts (Google Drive, Dropbox, Apple iCloud Drive, OneDrive, Amazon S3, Mega, WebDAV, etc.):
+   ```bash
+   docker exec -it rclone rclone config
+   ```
+3. Sync or mount remotes into `/data` inside the `rclone` container (mapped to `CLOUD_DATA_DIR`, default `./data/cloud` on the host):
+   - Sync example: `docker exec rclone rclone copy gdrive:Music /data/music`
+   - If `/dev/fuse` exists on the host, `install.sh` automatically enables FUSE (`SYS_ADMIN` + `/dev/fuse`) via `generated/compose.rclone-fuse.yml` so you can also run `rclone mount` inside the container.
+4. Any files under `CLOUD_DATA_DIR` are automatically available read-only at `/cloud` inside **Jellyfin** and **Navidrome**.
 
-```sh
-./stop.sh              # Interactive menu: Stop ALL or one specific app
-./stop.sh --all        # Stop every container in the stack
-./stop.sh jellyfin     # Stop only Jellyfin (or pihole, navidrome, caddy, scrutiny)
+---
+
+## Tailscale Setup
+
+When you opt in to Tailscale during `./install.sh` (or pass `--tailscale` / `--tailscale-authkey <key>`):
+1. Installs `tailscale` on the host if not already installed.
+2. Runs `sudo tailscale up` (non-interactively if `--tailscale-authkey` was provided, or prints the browser auth URL).
+3. Reads `tailscale ip -4` and offers it as `HOST_IP` for dashboard links.
+4. Optionally configures `sudo tailscale serve --bg` for private tailnet HTTPS to your selected dashboard.
+
+Pass `--skip-tailscale` (or answer `n` at the prompt) to skip Tailscale completely.
+
+---
+
+## FAQ
+
+<details>
+<summary><strong>1. How do I make sure no extra or unwanted Docker containers start?</strong></summary>
+
+`install.sh` strictly validates `--dashboard` and `--apps` against an allowlist (`glance`, `homarr`, `homer`, `none` and `caddy`, `pihole`, `jellyfin`, `navidrome`, `scrutiny`, `rclone`), writes only those profiles to `COMPOSE_PROFILES` in `.env`, tears down any previously running stack containers via `docker compose --profile '*' down --remove-orphans`, and runs `docker compose up -d --remove-orphans`. Any containers you already run outside `my-home-server` are never modified or stopped.
+
+</details>
+
+<details>
+<summary><strong>2. Can I install only a dashboard with zero extra services, or services with no dashboard?</strong></summary>
+
+Yes:
+- Dashboard only: `./install.sh --non-interactive --dashboard glance --apps "" --skip-tailscale --skip-lazydocker`
+- Headless services only (no dashboard): `./install.sh --non-interactive --dashboard none --apps jellyfin,navidrome --skip-tailscale --skip-lazydocker`
+
+</details>
+
+<details>
+<summary><strong>3. What happens if I re-run ./install.sh to add or remove an app?</strong></summary>
+
+Your existing `PIHOLE_PASSWORD`, `RCLONE_PASS`, and `HOMARR_ENCRYPTION_KEY` in `.env` are automatically preserved unless you explicitly override them with `--pihole-password` or `--rclone-pass`. Unselected homelab containers are stopped and removed, while your `./data` directories and external media/cloud paths remain intact.
+
+</details>
+
+<details>
+<summary><strong>4. Why are child service ports bound to 127.0.0.1 when Caddy is enabled?</strong></summary>
+
+When `caddy` is in `--apps`, `install.sh` sets `SERVICE_BIND_IP=127.0.0.1` so Pi-hole, Jellyfin, Navidrome, Scrutiny, and Rclone are accessed cleanly through Caddy subdomains (`http://jellyfin.<domain>`, etc.) instead of bypassing the reverse proxy directly on the LAN. If `caddy` is not enabled, `SERVICE_BIND_IP=0.0.0.0` exposes selected services directly on your host/Tailscale IP.
+
+</details>
+
+<details>
+<summary><strong>5. How does Scrutiny detect my drives without hardcoding /dev/sda?</strong></summary>
+
+`scripts/generate-configs.sh` scans for existing `/dev/sd[a-z]` and `/dev/nvme[0-9]n[0-9]` block devices on your host and writes them to `generated/compose.scrutiny-devices.yml`, avoiding Compose failures on machines with different drive names.
+
+</details>
+
+<details>
+<summary><strong>6. Where can I verify scripts and Compose configuration?</strong></summary>
+
+```bash
+find . -name '*.sh' -exec bash -n {} +
+docker compose --env-file .env.example -f compose.yml --profile '*' config -q
+bash tests/test_control_center.sh
 ```
 
-### Uninstall Apps (`./uninstall.sh`)
+</details>
 
-External media/music drives (such as `/mnt/mydrive` or `~/Music`) are **never deleted**.
+---
 
-```sh
-./uninstall.sh         # Interactive menu: Remove one app or full uninstall
-./uninstall.sh dionysus # Remove only Dionysus/Jellyfin and update the dashboard
-./uninstall.sh --all   # Remove all containers, homelab_net, and generated configs
-```
+## License
+
+This project is open source under the **MIT License**. See the [`LICENSE`](LICENSE) file for the full text.

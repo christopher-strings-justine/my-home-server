@@ -7,57 +7,75 @@ source "${ROOT_DIR}/lib/common.sh"
 
 NON_INTERACTIVE=0
 SKIP_UP=0
-CHILDREN_LIST=""
-CHILDREN_SOURCE=""
+DASHBOARD="glance"
+APPS_LIST=""
 HOST_IP="$(detect_host_ip)"
 HOMELAB_DOMAIN="localhost"
 HOMELAB_SUBNET="172.28.0.0/24"
-DASHBOARD_PORT="3000"
-DASHBOARD_BIND_IP="0.0.0.0"
 TZ_VAL="$(detect_timezone)"
 PUID="$(id -u)"
 PGID="$(id -g)"
 
-# Optional per-child non-interactive mount/port overrides
-DIONYSUS_MEDIA_DIR=""
-MEDUSA_MUSIC_DIR=""
-MEDUSA_PLAYLISTS_DIR=""
-PIHOLE_ETC_DIR=""
-PIHOLE_DNSMASQ_DIR=""
-NETBUTLER_DATA_DIR=""
+# Optional Tailscale & LazyDocker host integrations
+TAILSCALE_MODE="prompt" # prompt | enable | skip
+TAILSCALE_AUTHKEY=""
+LAZYDOCKER_MODE="prompt" # prompt | enable | skip
 
-if [[ ! -f "${ROOT_DIR}/advanced.conf" && -f "${ROOT_DIR}/advanced.conf.example" ]]; then
-  cp "${ROOT_DIR}/advanced.conf.example" "${ROOT_DIR}/advanced.conf"
-fi
-if [[ -f "${ROOT_DIR}/advanced.conf" ]]; then
-  # shellcheck disable=SC1091
-  source "${ROOT_DIR}/advanced.conf"
-fi
+# Optional service overrides
+GLANCE_PORT="3000"
+HOMARR_PORT="7575"
+HOMER_PORT="8085"
+PIHOLE_PORT="8080"
+PIHOLE_DNS_PORT="53"
+PIHOLE_PASSWORD=""
+PIHOLE_ETC_DIR="${ROOT_DIR}/data/pihole/etc-pihole"
+PIHOLE_DNSMASQ_DIR="${ROOT_DIR}/data/pihole/etc-dnsmasq.d"
+JELLYFIN_PORT="8096"
+JELLYFIN_MEDIA_DIR="${ROOT_DIR}/data/media"
+NAVIDROME_PORT="4533"
+NAVIDROME_MUSIC_DIR="${ROOT_DIR}/data/music"
+NAVIDROME_PLAYLISTS_DIR="${ROOT_DIR}/data/playlists"
+SCRUTINY_PORT="8086"
+RCLONE_PORT="5572"
+RCLONE_USER="admin"
+RCLONE_PASS=""
+CLOUD_DATA_DIR="${ROOT_DIR}/data/cloud"
+HOMARR_ENCRYPTION_KEY=""
+CADDY_HTTP_PORT="80"
+CADDY_HTTPS_PORT="443"
 
 usage() {
   cat <<'EOF'
 Usage: ./install.sh [OPTIONS]
 
-Control-center installer for my-home-server.
-Selects child services, configures shared homelab_net IP range, mounts storage drives
-read-only into the dashboard for drive health, and generates dashboard + proxy configs.
+Unified installer for my-home-server.
+Strictly installs and runs ONLY the dashboard and services you select,
+without touching unrelated Docker containers already on your host.
 
 Options:
-  --non-interactive           Run without interactive prompts
-  --skip-up                   Generate configs & validate Compose without starting containers
-  --children LIST             Comma-separated children (pihole,dionysus,medusa,net-butler,scrutiny)
-  --children-source DIR       Local directory containing child repo clones (for offline/local setups)
-  --host-ip IP                Host LAN/tailnet IP for direct links (default: auto-detected)
-  --domain DOMAIN             Domain suffix when net-butler Caddy is enabled (default: localhost)
-  --subnet CIDR               Shared Docker bridge IP range for homelab_net (default: 172.28.0.0/24)
-  --dashboard-port PORT       Dashboard port (default: 3000)
-  --tz TIMEZONE               Shared container timezone
-  --puid UID                  Shared container user ID
-  --pgid GID                  Shared container group ID
-  --dionysus-media-dir PATH   Media path for Dionysus (Jellyfin)
-  --medusa-music-dir PATH     Music path for medusa (Navidrome)
-  --medusa-playlists-dir PATH Playlists path for medusa (Navidrome)
-  -h, --help                  Show this help message
+  --non-interactive            Run without interactive prompts
+  --skip-up                    Generate .env & configs without starting containers
+  --dashboard NAME             Dashboard: glance (default), homarr, homer, or none
+  --apps LIST                  Comma-separated services: caddy,pihole,jellyfin,navidrome,scrutiny,rclone
+  --host-ip IP                 Host LAN or Tailscale IP (default: auto-detected)
+  --domain DOMAIN              Base domain when Caddy is enabled (default: localhost)
+  --subnet CIDR                Docker bridge subnet for homelab_net (default: 172.28.0.0/24)
+  --tz TIMEZONE                Container timezone (default: host timezone)
+  --puid UID                   Container user ID (default: current user)
+  --pgid GID                   Container group ID (default: current group)
+  --tailscale                  Enable host-side Tailscale setup
+  --skip-tailscale             Skip Tailscale setup
+  --tailscale-authkey KEY      Tailscale auth key for non-interactive login
+  --lazydocker                 Install host-side LazyDocker TUI
+  --skip-lazydocker            Skip LazyDocker installation
+  --jellyfin-media-dir PATH    Media directory for Jellyfin
+  --navidrome-music-dir PATH   Music directory for Navidrome
+  --navidrome-playlists-dir P  Playlists directory for Navidrome
+  --cloud-data-dir PATH        Shared cloud sync/mount directory for Rclone
+  --rclone-user USER           Rclone WebUI username (default: admin)
+  --rclone-pass PASS           Rclone WebUI password (default: auto-generated)
+  --pihole-password PASS       Pi-hole web password (default: auto-generated)
+  -h, --help                   Show this help message
 EOF
 }
 
@@ -65,183 +83,314 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --non-interactive) NON_INTERACTIVE=1; shift ;;
     --skip-up) SKIP_UP=1; shift ;;
-    --children) CHILDREN_LIST="${2:?missing value for --children}"; shift 2 ;;
-    --children-source) CHILDREN_SOURCE="${2:?missing value for --children-source}"; shift 2 ;;
+    --dashboard) DASHBOARD="${2:?missing value for --dashboard}"; shift 2 ;;
+    --apps) APPS_LIST="${2?missing value for --apps}"; shift 2 ;;
     --host-ip) HOST_IP="${2:?missing value for --host-ip}"; shift 2 ;;
     --domain) HOMELAB_DOMAIN="${2:?missing value for --domain}"; shift 2 ;;
     --subnet) HOMELAB_SUBNET="${2:?missing value for --subnet}"; shift 2 ;;
-    --dashboard-port) DASHBOARD_PORT="${2:?missing value for --dashboard-port}"; shift 2 ;;
     --tz) TZ_VAL="${2:?missing value for --tz}"; shift 2 ;;
     --puid) PUID="${2:?missing value for --puid}"; shift 2 ;;
     --pgid) PGID="${2:?missing value for --pgid}"; shift 2 ;;
-    --dionysus-media-dir) DIONYSUS_MEDIA_DIR="${2:?missing value}"; shift 2 ;;
-    --medusa-music-dir) MEDUSA_MUSIC_DIR="${2:?missing value}"; shift 2 ;;
-    --medusa-playlists-dir) MEDUSA_PLAYLISTS_DIR="${2:?missing value}"; shift 2 ;;
-    --pihole-etc-dir) PIHOLE_ETC_DIR="${2:?missing value}"; shift 2 ;;
-    --pihole-dnsmasq-dir) PIHOLE_DNSMASQ_DIR="${2:?missing value}"; shift 2 ;;
-    --netbutler-data-dir) NETBUTLER_DATA_DIR="${2:?missing value}"; shift 2 ;;
+    --tailscale) TAILSCALE_MODE="enable"; shift ;;
+    --skip-tailscale) TAILSCALE_MODE="skip"; shift ;;
+    --tailscale-authkey) TAILSCALE_AUTHKEY="${2:?missing value}"; TAILSCALE_MODE="enable"; shift 2 ;;
+    --lazydocker) LAZYDOCKER_MODE="enable"; shift ;;
+    --skip-lazydocker) LAZYDOCKER_MODE="skip"; shift ;;
+    --jellyfin-media-dir) JELLYFIN_MEDIA_DIR="${2:?missing value}"; shift 2 ;;
+    --navidrome-music-dir) NAVIDROME_MUSIC_DIR="${2:?missing value}"; shift 2 ;;
+    --navidrome-playlists-dir) NAVIDROME_PLAYLISTS_DIR="${2:?missing value}"; shift 2 ;;
+    --cloud-data-dir) CLOUD_DATA_DIR="${2:?missing value}"; shift 2 ;;
+    --rclone-user) RCLONE_USER="${2:?missing value}"; shift 2 ;;
+    --rclone-pass) RCLONE_PASS="${2:?missing value}"; shift 2 ;;
+    --pihole-password) PIHOLE_PASSWORD="${2:?missing value}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
   esac
 done
 
-if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
-  echo "=== my-home-server Control Center Installer ==="
-  HOST_IP="$(prompt_with_default "Host LAN/WLAN IP for home Wi-Fi access (also works on localhost)" "$HOST_IP")"
+# Validate dashboard choice
+DASHBOARD="${DASHBOARD,,}"
+case "$DASHBOARD" in
+  glance|homarr|homer|none) ;;
+  *) echo "Invalid --dashboard: $DASHBOARD (expected: glance, homarr, homer, or none)" >&2; exit 1 ;;
+esac
 
-  selected=()
-  prompt_yes_no "Include Pi-hole (DNS ad-blocker)?" "Y" && selected+=("pihole")
-  prompt_yes_no "Include Dionysus (Jellyfin media server)?" "Y" && selected+=("dionysus")
-  prompt_yes_no "Include medusa (Navidrome music server)?" "Y" && selected+=("medusa")
-  if prompt_yes_no "Include net-butler (Caddy reverse proxy with subdomains)?" "Y"; then
-    selected+=("net-butler")
+if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
+  echo "=== my-home-server Installer ==="
+  echo "Only the dashboard and services you select below will be installed and started."
+  echo ""
+
+  echo "Choose dashboard:"
+  echo "  1) Glance (official glanceapp/glance) [default]"
+  echo "  2) Homarr (official ghcr.io/homarr-labs/homarr)"
+  echo "  3) Homer (official b4bz/homer)"
+  echo "  4) None (no dashboard container)"
+  dash_choice="$(prompt_with_default "Dashboard option" "1")"
+  case "$dash_choice" in
+    1|glance) DASHBOARD="glance" ;;
+    2|homarr) DASHBOARD="homarr" ;;
+    3|homer) DASHBOARD="homer" ;;
+    4|none) DASHBOARD="none" ;;
+    *) echo "Invalid dashboard selection: $dash_choice" >&2; exit 1 ;;
+  esac
+
+  selected_apps=()
+  if prompt_yes_no "Install Caddy reverse proxy (subdomains like home.${HOMELAB_DOMAIN})?" "Y"; then
+    selected_apps+=("caddy")
     HOMELAB_DOMAIN="$(prompt_with_default "Reverse-proxy base domain" "$HOMELAB_DOMAIN")"
   fi
-  prompt_yes_no "Include Scrutiny (optional physical S.M.A.R.T. drive telemetry)?" "Y" && selected+=("scrutiny")
-  CHILDREN_LIST="$(IFS=','; echo "${selected[*]}")"
+  prompt_yes_no "Install Pi-hole (DNS ad-blocker)?" "Y" && selected_apps+=("pihole")
+  if prompt_yes_no "Install Jellyfin (media server)?" "Y"; then
+    selected_apps+=("jellyfin")
+    JELLYFIN_MEDIA_DIR="$(prompt_with_default "Jellyfin media directory" "$JELLYFIN_MEDIA_DIR")"
+  fi
+  if prompt_yes_no "Install Navidrome (music server)?" "Y"; then
+    selected_apps+=("navidrome")
+    NAVIDROME_MUSIC_DIR="$(prompt_with_default "Navidrome music directory" "$NAVIDROME_MUSIC_DIR")"
+    NAVIDROME_PLAYLISTS_DIR="$(prompt_with_default "Navidrome playlists directory" "$NAVIDROME_PLAYLISTS_DIR")"
+  fi
+  prompt_yes_no "Install Scrutiny (S.M.A.R.T. disk health telemetry)?" "N" && selected_apps+=("scrutiny")
+  if prompt_yes_no "Install Rclone (online cloud disks: Google Drive, Dropbox, iCloud, OneDrive, S3)?" "N"; then
+    selected_apps+=("rclone")
+    CLOUD_DATA_DIR="$(prompt_with_default "Shared cloud disk directory" "$CLOUD_DATA_DIR")"
+    RCLONE_USER="$(prompt_with_default "Rclone WebUI username" "$RCLONE_USER")"
+    RCLONE_PASS="$(prompt_password_confirm "Rclone WebUI password")"
+  fi
+  APPS_LIST="$(IFS=','; echo "${selected_apps[*]}")"
+
+  if [[ "$TAILSCALE_MODE" == "prompt" ]]; then
+    if prompt_yes_no "Configure Tailscale VPN on this host (skippable)?" "N"; then
+      TAILSCALE_MODE="enable"
+    else
+      TAILSCALE_MODE="skip"
+    fi
+  fi
+
+  if [[ "$LAZYDOCKER_MODE" == "prompt" ]]; then
+    if prompt_yes_no "Install LazyDocker TUI on host (no extra container)?" "N"; then
+      LAZYDOCKER_MODE="enable"
+    else
+      LAZYDOCKER_MODE="skip"
+    fi
+  fi
+
+  HOST_IP="$(prompt_with_default "Host LAN/Tailscale IP for service links" "$HOST_IP")"
 fi
 
-validate_port "$DASHBOARD_PORT" || { echo "Invalid DASHBOARD_PORT: $DASHBOARD_PORT" >&2; exit 1; }
 validate_uint "$PUID" || { echo "Invalid PUID: $PUID" >&2; exit 1; }
 validate_uint "$PGID" || { echo "Invalid PGID: $PGID" >&2; exit 1; }
 
-USE_CADDY=0
-if [[ ",${CHILDREN_LIST}," == *",net-butler,"* ]]; then
-  USE_CADDY=1
-fi
-
-# Persist parent .env
 ENV_FILE="${ROOT_DIR}/.env"
-
-upsert_env_var "$ENV_FILE" "HOST_IP" "$HOST_IP"
-upsert_env_var "$ENV_FILE" "HOMELAB_DOMAIN" "$HOMELAB_DOMAIN"
-upsert_env_var "$ENV_FILE" "HOMELAB_SUBNET" "$HOMELAB_SUBNET"
-upsert_env_var "$ENV_FILE" "DASHBOARD_PORT" "$DASHBOARD_PORT"
-upsert_env_var "$ENV_FILE" "DASHBOARD_BIND_IP" "${DASHBOARD_BIND_IP:-0.0.0.0}"
-upsert_env_var "$ENV_FILE" "TZ" "$TZ_VAL"
-upsert_env_var "$ENV_FILE" "PUID" "$PUID"
-upsert_env_var "$ENV_FILE" "PGID" "$PGID"
-upsert_env_var "$ENV_FILE" "USE_CADDY" "$USE_CADDY"
-
-MANIFEST_DIR="${ROOT_DIR}/generated/manifests"
-CHILDREN_DIR="${ROOT_DIR}/children"
-rm -rf "$MANIFEST_DIR"
-mkdir -p "$MANIFEST_DIR" "$CHILDREN_DIR"
-
-fetch_child_repo() {
-  local repo_name="$1"
-  local dest="${CHILDREN_DIR}/${repo_name}"
-  if [[ -n "$CHILDREN_SOURCE" ]]; then
-    local src="${CHILDREN_SOURCE}/${repo_name}"
-    [[ -d "$src" ]] || { echo "Missing child source directory: $src" >&2; exit 1; }
-    rm -rf "$dest"
-    cp -a "$src" "$dest"
-  elif [[ -d "${dest}/.git" ]]; then
-    git -C "$dest" pull --ff-only
-  else
-    git clone "https://github.com/christopher-strings-justine/${repo_name}.git" "$dest"
-  fi
+read_existing_env_var() {
+  local key="$1"
+  [[ -f "$ENV_FILE" ]] || return 0
+  (
+    set -a
+    # shellcheck disable=SC1090
+    source "$ENV_FILE"
+    printf '%s' "${!key:-}"
+  )
 }
 
-CHILD_BIND_IP="0.0.0.0"
+# Preserve existing secrets from .env only when not specified via CLI/prompt
+[[ -z "$HOMARR_ENCRYPTION_KEY" ]] && HOMARR_ENCRYPTION_KEY="$(read_existing_env_var HOMARR_ENCRYPTION_KEY)"
+[[ -z "$PIHOLE_PASSWORD" ]] && PIHOLE_PASSWORD="$(read_existing_env_var PIHOLE_PASSWORD)"
+[[ -z "$RCLONE_PASS" ]] && RCLONE_PASS="$(read_existing_env_var RCLONE_PASS)"
 
-IFS=',' read -r -a CHILDREN_ARR <<< "$CHILDREN_LIST"
-for child in "${CHILDREN_ARR[@]:-}"; do
-  child="$(echo "$child" | tr -d '[:space:]')"
-  [[ -z "$child" ]] && continue
+contains_item() {
+  local needle="$1"
+  shift
+  local item
+  for item in "$@"; do
+    [[ "$item" == "$needle" ]] && return 0
+  done
+  return 1
+}
 
-  case "$child" in
-    pihole)
-      mf="${MANIFEST_DIR}/01-pihole.manifest"
-      args=(--tz "$TZ_VAL" --bind-ip "$CHILD_BIND_IP" --host-ip "$HOST_IP" --out-manifest "$mf")
-      [[ "$NON_INTERACTIVE" -eq 1 ]] && args+=(--non-interactive)
-      [[ -n "$PIHOLE_ETC_DIR" ]] && args+=(--etc-dir "$PIHOLE_ETC_DIR")
-      [[ -n "$PIHOLE_DNSMASQ_DIR" ]] && args+=(--dnsmasq-dir "$PIHOLE_DNSMASQ_DIR")
-      "${ROOT_DIR}/services/pihole/install-parent.sh" "${args[@]}"
-      echo "SERVICE_DIR=\"../services/pihole\"" >> "$mf"
-      ;;
-    dionysus)
-      fetch_child_repo "Dionysus"
-      mf="${MANIFEST_DIR}/02-dionysus.manifest"
-      args=(--tz "$TZ_VAL" --puid "$PUID" --pgid "$PGID" --bind-ip "$CHILD_BIND_IP" --out-manifest "$mf")
-      [[ "$NON_INTERACTIVE" -eq 1 ]] && args+=(--non-interactive)
-      [[ -n "$DIONYSUS_MEDIA_DIR" ]] && args+=(--media-dir "$DIONYSUS_MEDIA_DIR")
-      "${CHILDREN_DIR}/Dionysus/install-parent.sh" "${args[@]}"
-      echo "SERVICE_DIR=\"../children/Dionysus\"" >> "$mf"
-      ;;
-    medusa)
-      fetch_child_repo "medusa"
-      mf="${MANIFEST_DIR}/03-medusa.manifest"
-      args=(--puid "$PUID" --pgid "$PGID" --bind-ip "$CHILD_BIND_IP" --out-manifest "$mf")
-      [[ "$NON_INTERACTIVE" -eq 1 ]] && args+=(--non-interactive)
-      [[ -n "$MEDUSA_MUSIC_DIR" ]] && args+=(--music-dir "$MEDUSA_MUSIC_DIR")
-      [[ -n "$MEDUSA_PLAYLISTS_DIR" ]] && args+=(--playlists-dir "$MEDUSA_PLAYLISTS_DIR")
-      "${CHILDREN_DIR}/medusa/install-parent.sh" "${args[@]}"
-      echo "SERVICE_DIR=\"../children/medusa\"" >> "$mf"
-      ;;
-    scrutiny)
-      mf="${MANIFEST_DIR}/04-scrutiny.manifest"
-      args=(--bind-ip "$CHILD_BIND_IP" --out-manifest "$mf")
-      [[ "$NON_INTERACTIVE" -eq 1 ]] && args+=(--non-interactive)
-      "${ROOT_DIR}/services/scrutiny/install-parent.sh" "${args[@]}"
-      echo "SERVICE_DIR=\"../services/scrutiny\"" >> "$mf"
-      ;;
-    net-butler)
-      fetch_child_repo "net-butler"
-      mf="${MANIFEST_DIR}/05-net-butler.manifest"
-      args=(--caddyfile "${ROOT_DIR}/generated/Caddyfile" --out-manifest "$mf")
-      [[ "$NON_INTERACTIVE" -eq 1 ]] && args+=(--non-interactive)
-      [[ -n "$NETBUTLER_DATA_DIR" ]] && args+=(--data-dir "$NETBUTLER_DATA_DIR")
-      "${CHILDREN_DIR}/net-butler/install-parent.sh" "${args[@]}"
-      echo "SERVICE_DIR=\"../children/net-butler\"" >> "$mf"
+# Build exact allowlisted COMPOSE_PROFILES
+declare -a PROFILES_ARR=()
+if [[ "$DASHBOARD" != "none" ]]; then
+  PROFILES_ARR+=("$DASHBOARD")
+fi
+
+IFS=',' read -r -a RAW_APPS <<< "$APPS_LIST"
+for app in "${RAW_APPS[@]:-}"; do
+  app="$(echo "$app" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+  [[ -z "$app" ]] && continue
+  case "$app" in
+    caddy|pihole|jellyfin|navidrome|scrutiny|rclone)
+      if ! contains_item "$app" "${PROFILES_ARR[@]:-}"; then
+        PROFILES_ARR+=("$app")
+      fi
       ;;
     *)
-      echo "Unknown child module: $child" >&2
+      echo "Error: Unknown service in --apps: '$app'" >&2
+      echo "Allowed services: caddy, pihole, jellyfin, navidrome, scrutiny, rclone" >&2
       exit 1
       ;;
   esac
 done
 
-"${ROOT_DIR}/scripts/render-dashboard.sh"
+COMPOSE_PROFILES="$(IFS=','; echo "${PROFILES_ARR[*]:-}")"
 
-if [[ "$SKIP_UP" -eq 0 ]]; then
-  ensure_docker_running 1
+# Optional host-side Tailscale setup
+TAILSCALE_ENABLED=0
+if [[ "$TAILSCALE_MODE" == "enable" ]]; then
+  dash_port="$GLANCE_PORT"
+  [[ "$DASHBOARD" == "homarr" ]] && dash_port="$HOMARR_PORT"
+  [[ "$DASHBOARD" == "homer" ]] && dash_port="$HOMER_PORT"
+  setup_tailscale_host "$TAILSCALE_AUTHKEY" "$NON_INTERACTIVE" "$dash_port"
+  TAILSCALE_ENABLED=1
+  ts_ip="$(tailscale ip -4 2>/dev/null | head -n1 || true)"
+  if [[ -n "$ts_ip" ]]; then
+    if [[ "$NON_INTERACTIVE" -eq 1 ]] || prompt_yes_no "Use Tailscale IP (${ts_ip}) as HOST_IP?" "Y"; then
+      HOST_IP="$ts_ip"
+    fi
+  fi
 fi
-docker compose --env-file "$ENV_FILE" -f "${ROOT_DIR}/generated/compose.homelab.yml" config -q
-echo "Validated ${ROOT_DIR}/generated/compose.homelab.yml"
 
-if [[ "$SKIP_UP" -eq 0 ]]; then
-  if [[ "${DOCKER_COMPOSE_CMD[0]}" == "sudo" ]]; then
-    if ! sudo docker network inspect homelab_net >/dev/null 2>&1; then
-      sudo docker network create --driver bridge --subnet "${HOMELAB_SUBNET}" homelab_net
-    fi
-  else
-    if ! docker network inspect homelab_net >/dev/null 2>&1; then
-      docker network create --driver bridge --subnet "${HOMELAB_SUBNET}" homelab_net
-    fi
-  fi
-  "${DOCKER_COMPOSE_CMD[@]}" --env-file "$ENV_FILE" -f "${ROOT_DIR}/generated/compose.homelab.yml" up -d --build --remove-orphans
-
-  echo ""
-  echo "=== my-home-server Installation Complete ==="
-  echo "Dashboard (localhost): http://localhost:${DASHBOARD_PORT}"
-  if [[ "$HOST_IP" != "localhost" && "$HOST_IP" != "127.0.0.1" ]]; then
-    echo "Dashboard (Home Wi-Fi): http://${HOST_IP}:${DASHBOARD_PORT}"
-  fi
-  if [[ "$USE_CADDY" -eq 1 ]]; then
-    echo "Dashboard (Caddy):      http://home.${HOMELAB_DOMAIN}"
-  fi
-  for mf in "${MANIFEST_DIR}"/*.manifest; do
-    [[ -f "$mf" ]] || continue
-    unset CHILD_ID CHILD_NAME SETTINGS_PATH SUBDOMAIN HOST_PORT
-    # shellcheck disable=SC1090
-    source "$mf"
-    if [[ "$USE_CADDY" -eq 1 && "$CHILD_ID" != "net-butler" ]]; then
-      echo "  - ${CHILD_NAME}: http://${SUBDOMAIN}.${HOMELAB_DOMAIN}${SETTINGS_PATH}"
-    elif [[ "$USE_CADDY" -eq 1 && "$CHILD_ID" == "net-butler" ]]; then
-      echo "  - ${CHILD_NAME}: http://${SUBDOMAIN}.${HOMELAB_DOMAIN}/"
-    else
-      echo "  - ${CHILD_NAME}: http://${HOST_IP}:${HOST_PORT}${SETTINGS_PATH} (or http://localhost:${HOST_PORT}${SETTINGS_PATH})"
-    fi
-  done
+# Optional host-side LazyDocker installation
+if [[ "$LAZYDOCKER_MODE" == "enable" ]]; then
+  install_lazydocker_host
 fi
+
+USE_CADDY=0
+SERVICE_BIND_IP="0.0.0.0"
+if [[ ",${COMPOSE_PROFILES}," == *",caddy,"* ]]; then
+  USE_CADDY=1
+  SERVICE_BIND_IP="127.0.0.1"
+fi
+
+# Ensure required directories & secrets for selected profiles only
+if [[ ",${COMPOSE_PROFILES}," == *",pihole,"* ]]; then
+  ensure_dir "$PIHOLE_ETC_DIR" "$NON_INTERACTIVE" >/dev/null
+  ensure_dir "$PIHOLE_DNSMASQ_DIR" "$NON_INTERACTIVE" >/dev/null
+  if [[ -z "$PIHOLE_PASSWORD" ]]; then
+    PIHOLE_PASSWORD="$(generate_random_secret 12)"
+    echo "Generated Pi-hole web password."
+  fi
+fi
+
+if [[ ",${COMPOSE_PROFILES}," == *",jellyfin,"* ]]; then
+  ensure_dir "${ROOT_DIR}/data/jellyfin/config" 1 >/dev/null
+  ensure_dir "${ROOT_DIR}/data/jellyfin/cache" 1 >/dev/null
+  ensure_dir "$JELLYFIN_MEDIA_DIR" "$NON_INTERACTIVE" >/dev/null
+fi
+
+if [[ ",${COMPOSE_PROFILES}," == *",navidrome,"* ]]; then
+  ensure_dir "${ROOT_DIR}/data/navidrome" 1 >/dev/null
+  ensure_dir "$NAVIDROME_MUSIC_DIR" "$NON_INTERACTIVE" >/dev/null
+  ensure_dir "$NAVIDROME_PLAYLISTS_DIR" "$NON_INTERACTIVE" >/dev/null
+fi
+
+if [[ ",${COMPOSE_PROFILES}," == *",scrutiny,"* ]]; then
+  ensure_dir "${ROOT_DIR}/data/scrutiny/config" 1 >/dev/null
+  ensure_dir "${ROOT_DIR}/data/scrutiny/influxdb" 1 >/dev/null
+fi
+
+if [[ ",${COMPOSE_PROFILES}," == *",rclone,"* ]]; then
+  ensure_dir "${ROOT_DIR}/data/rclone/config" 1 >/dev/null
+  ensure_dir "$CLOUD_DATA_DIR" "$NON_INTERACTIVE" >/dev/null
+  if [[ -z "$RCLONE_PASS" ]]; then
+    RCLONE_PASS="$(generate_random_secret 12)"
+    echo "Generated Rclone WebUI password."
+  fi
+fi
+
+if [[ ",${COMPOSE_PROFILES}," == *",homarr,"* ]]; then
+  ensure_dir "${ROOT_DIR}/data/homarr" 1 >/dev/null
+  if [[ -z "$HOMARR_ENCRYPTION_KEY" ]]; then
+    HOMARR_ENCRYPTION_KEY="$(generate_random_secret 32)"
+    echo "Generated Homarr encryption key (saved to .env)."
+  fi
+fi
+
+if [[ ",${COMPOSE_PROFILES}," == *",caddy,"* ]]; then
+  ensure_dir "${ROOT_DIR}/data/caddy/data" 1 >/dev/null
+  ensure_dir "${ROOT_DIR}/data/caddy/config" 1 >/dev/null
+fi
+upsert_env_var "$ENV_FILE" "COMPOSE_PROFILES" "$COMPOSE_PROFILES"
+upsert_env_var "$ENV_FILE" "HOST_IP" "$HOST_IP"
+upsert_env_var "$ENV_FILE" "HOMELAB_DOMAIN" "$HOMELAB_DOMAIN"
+upsert_env_var "$ENV_FILE" "HOMELAB_SUBNET" "$HOMELAB_SUBNET"
+upsert_env_var "$ENV_FILE" "TZ" "$TZ_VAL"
+upsert_env_var "$ENV_FILE" "PUID" "$PUID"
+upsert_env_var "$ENV_FILE" "PGID" "$PGID"
+upsert_env_var "$ENV_FILE" "USE_CADDY" "$USE_CADDY"
+upsert_env_var "$ENV_FILE" "DASHBOARD_BIND_IP" "0.0.0.0"
+upsert_env_var "$ENV_FILE" "SERVICE_BIND_IP" "$SERVICE_BIND_IP"
+upsert_env_var "$ENV_FILE" "GLANCE_PORT" "$GLANCE_PORT"
+upsert_env_var "$ENV_FILE" "HOMARR_PORT" "$HOMARR_PORT"
+upsert_env_var "$ENV_FILE" "HOMARR_ENCRYPTION_KEY" "$HOMARR_ENCRYPTION_KEY"
+upsert_env_var "$ENV_FILE" "HOMER_PORT" "$HOMER_PORT"
+upsert_env_var "$ENV_FILE" "CADDY_HTTP_PORT" "$CADDY_HTTP_PORT"
+upsert_env_var "$ENV_FILE" "CADDY_HTTPS_PORT" "$CADDY_HTTPS_PORT"
+upsert_env_var "$ENV_FILE" "PIHOLE_DNS_PORT" "$PIHOLE_DNS_PORT"
+upsert_env_var "$ENV_FILE" "PIHOLE_PORT" "$PIHOLE_PORT"
+upsert_env_var "$ENV_FILE" "PIHOLE_PASSWORD" "$PIHOLE_PASSWORD"
+upsert_env_var "$ENV_FILE" "PIHOLE_ETC_DIR" "$PIHOLE_ETC_DIR"
+upsert_env_var "$ENV_FILE" "PIHOLE_DNSMASQ_DIR" "$PIHOLE_DNSMASQ_DIR"
+upsert_env_var "$ENV_FILE" "JELLYFIN_PORT" "$JELLYFIN_PORT"
+upsert_env_var "$ENV_FILE" "JELLYFIN_MEDIA_DIR" "$JELLYFIN_MEDIA_DIR"
+upsert_env_var "$ENV_FILE" "JELLYFIN_PUBLISHED_URL" "http://${HOST_IP}:${JELLYFIN_PORT}"
+upsert_env_var "$ENV_FILE" "NAVIDROME_PORT" "$NAVIDROME_PORT"
+upsert_env_var "$ENV_FILE" "NAVIDROME_MUSIC_DIR" "$NAVIDROME_MUSIC_DIR"
+upsert_env_var "$ENV_FILE" "NAVIDROME_PLAYLISTS_DIR" "$NAVIDROME_PLAYLISTS_DIR"
+upsert_env_var "$ENV_FILE" "SCRUTINY_PORT" "$SCRUTINY_PORT"
+upsert_env_var "$ENV_FILE" "RCLONE_PORT" "$RCLONE_PORT"
+upsert_env_var "$ENV_FILE" "RCLONE_USER" "$RCLONE_USER"
+upsert_env_var "$ENV_FILE" "RCLONE_PASS" "$RCLONE_PASS"
+upsert_env_var "$ENV_FILE" "CLOUD_DATA_DIR" "$CLOUD_DATA_DIR"
+upsert_env_var "$ENV_FILE" "TAILSCALE_ENABLED" "$TAILSCALE_ENABLED"
+
+# Generate Glance, Homer, Caddyfile, and optional Scrutiny devices override
+"${ROOT_DIR}/scripts/generate-configs.sh" "$ENV_FILE"
+
+COMPOSE_ARGS=(--env-file "$ENV_FILE" -f "${ROOT_DIR}/compose.yml")
+if [[ -f "${ROOT_DIR}/generated/compose.scrutiny-devices.yml" ]]; then
+  COMPOSE_ARGS+=(-f "${ROOT_DIR}/generated/compose.scrutiny-devices.yml")
+fi
+if [[ -f "${ROOT_DIR}/generated/compose.rclone-fuse.yml" ]]; then
+  COMPOSE_ARGS+=(-f "${ROOT_DIR}/generated/compose.rclone-fuse.yml")
+fi
+
+if [[ "$SKIP_UP" -eq 1 ]]; then
+  echo "SKIP_UP=1: generated ${ENV_FILE} and service configs for profiles: ${COMPOSE_PROFILES:-none}"
+  exit 0
+fi
+
+ensure_docker_running
+
+# Strict container control: stop & remove any unselected homelab containers
+# managed by this compose file, without touching unrelated user containers.
+echo "Enforcing selected profiles (${COMPOSE_PROFILES:-none})..."
+"${DOCKER_COMPOSE_CMD[@]}" --env-file "$ENV_FILE" -f "${ROOT_DIR}/compose.yml" --profile '*' down --remove-orphans || true
+
+if [[ -n "$COMPOSE_PROFILES" ]]; then
+  "${DOCKER_COMPOSE_CMD[@]}" "${COMPOSE_ARGS[@]}" up -d --remove-orphans
+fi
+
+unrelated="$("${DOCKER_CMD[@]}" ps --filter "label!=com.docker.compose.project=$(basename "$ROOT_DIR")" --format '{{.Names}}' 2>/dev/null || true)"
+if [[ -n "$unrelated" ]]; then
+  echo "Preserved unrelated host containers:"
+  while IFS= read -r cname; do
+    [[ -n "$cname" ]] && echo "  - ${cname}"
+  done <<< "$unrelated"
+fi
+
+echo ""
+echo "=== my-home-server Active ==="
+echo "Selected profiles: ${COMPOSE_PROFILES:-none}"
+if [[ "$DASHBOARD" == "glance" ]]; then
+  echo "Glance Dashboard: http://${HOST_IP}:${GLANCE_PORT}"
+elif [[ "$DASHBOARD" == "homarr" ]]; then
+  echo "Homarr Dashboard: http://${HOST_IP}:${HOMARR_PORT}"
+elif [[ "$DASHBOARD" == "homer" ]]; then
+  echo "Homer Dashboard:  http://${HOST_IP}:${HOMER_PORT}"
+fi
+if [[ ",${COMPOSE_PROFILES}," == *",rclone,"* ]]; then
+  echo "Rclone WebUI:     http://${HOST_IP}:${RCLONE_PORT} (user: ${RCLONE_USER})"
+  echo "Add Google Drive / Dropbox / iCloud / OneDrive / S3 remotes via:"
+  echo "  docker exec -it rclone rclone config"
+fi
+echo "Note: Unrelated Docker containers outside my-home-server were left untouched."
