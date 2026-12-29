@@ -142,6 +142,7 @@ menu_network() {
         ;;
       4)
         CADDY_HTTP_PORT="$(prompt_with_default "Caddy HTTP port" "$CADDY_HTTP_PORT")"
+        CADDY_HTTPS_PORT="$(prompt_with_default "Caddy HTTPS port" "$CADDY_HTTPS_PORT")"
         PIHOLE_PORT="$(prompt_with_default "Pi-hole web port" "$PIHOLE_PORT")"
         JELLYFIN_PORT="$(prompt_with_default "Jellyfin port" "$JELLYFIN_PORT")"
         NAVIDROME_PORT="$(prompt_with_default "Navidrome port" "$NAVIDROME_PORT")"
@@ -392,10 +393,12 @@ run_archinstall_menu() {
         fi
         ;;
       i|install|0)
+        # shellcheck disable=SC2034
         SKIP_UP=0
         return 0
         ;;
       d|dry|dry-run)
+        # shellcheck disable=SC2034
         SKIP_UP=1
         return 0
         ;;
