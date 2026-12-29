@@ -68,12 +68,13 @@ Select any comma-separated combination:
 
 ## Quick Start
 
-### Interactive Mode (Guided Prompts)
+### Interactive Mode (`archinstall`-style menu)
 ```bash
 git clone https://github.com/christopher-strings-justine/my-home-server.git
 cd my-home-server
 ./install.sh
 ```
+Running `./install.sh` opens a numbered configuration dashboard (`1`–`10`) where you can jump into any section (Dashboard, Services, Free Local DNS, Host IP/Ports, Glance Widgets & Locations, Media/Cloud Paths, Tailscale QR/VPN, LazyDocker, Credentials, QR Login Codes), toggle options freely, and press `i` to install or `d` for a dry-run.
 
 ### Non-Interactive Mode (Flags)
 ```bash
@@ -110,11 +111,15 @@ cd my-home-server
 | `--pgid` | Unsigned integer | Current `id -g` | Group ID for Jellyfin & Navidrome |
 | `--tailscale` | Flag *(no value)* | Prompt | Enable interactive/automated host-side Tailscale setup |
 | `--skip-tailscale` | Flag *(no value)* | Prompt | Skip Tailscale setup completely |
+| `--tailscale-qr` | Flag *(no value)* | Prompt | Authenticate Tailscale with a terminal QR code (`tailscale up --qr`) |
+| `--tailscale-ssh` | Flag *(no value)* | Prompt | Enable Tailscale SSH (`tailscale up --ssh`) |
 | `--tailscale-authkey` | Tailscale auth key string | Empty | Implies `--tailscale`; passes `--auth-key` to `tailscale up` |
 | `--tailscale-serve` | Flag *(no value)* | Prompt | Link Tailscale HTTPS (`tailscale serve`) to Caddy/dashboard + active ports |
 | `--skip-tailscale-serve` | Flag *(no value)* | Prompt | Skip `tailscale serve` linking |
 | `--write-hosts` | Flag *(no value)* | Prompt | Add local domain entries to `/etc/hosts` when Pi-hole is not enabled |
 | `--skip-hosts` | Flag *(no value)* | Prompt | Do not modify `/etc/hosts` |
+| `--qr` / `--skip-qr` | Flag *(no value)* | Enabled *(interactive)* | Show / hide terminal QR login & access codes after install |
+| `--print-qr` | Flag *(no value)* | — | Immediately display QR login/access codes for your current `.env` and exit |
 | `--lazydocker` | Flag *(no value)* | Prompt | Install host-side LazyDocker TUI binary |
 | `--skip-lazydocker` | Flag *(no value)* | Prompt | Skip LazyDocker installation |
 | `--jellyfin-media-dir` | Directory path | `./data/media` | Host media folder mounted to Jellyfin `/media:ro` |
@@ -125,6 +130,11 @@ cd my-home-server
 | `--rclone-pass` | Password string | Auto-generated | Rclone WebUI password (saved in `.env`) |
 | `--pihole-password` | Password string | Auto-generated | Pi-hole web UI password (saved in `.env`) |
 | `--weather-location` | City/Region string | `New York, United States` | Glance Weather widget location |
+| `--weather-units` | `metric` \| `imperial` | `metric` | Glance Weather temperature unit |
+| `--hour-format` | `24h` \| `12h` | `24h` | Glance Weather & time format |
+| `--first-day` | `monday` \| `sunday` | `monday` | Glance Calendar first day of week |
+| `--news-feeds` | Preset or RSS URL | `world+tech` | Glance Hot News (`world+tech`, `tech`, `world`, or custom `https://...` feed) |
+| `--subreddits` | Comma-separated list | `technology,science,selfhosted` | Subreddits shown in Glance Reddit widget |
 | `--jellyfin-api-key` | Jellyfin API key | Empty | Enables Glance **Last Played & Most Viewed** Jellyfin video cards |
 | `--navidrome-user` | Username string | Empty | Navidrome user for Glance **Last Played Music** widget |
 | `--navidrome-pass` | Password string | Empty | Navidrome password for Glance **Last Played Music** widget |
@@ -133,12 +143,10 @@ cd my-home-server
 ### 2. How to Give Interactive Inputs (`./install.sh`)
 
 When running `./install.sh` without `--non-interactive`:
-- **Numbered menus** (Dashboard): Enter `1` (`glance`), `2` (`homarr`), `3` (`homer`), or `4` (`none`) — or press **Enter** to accept `[default: 1]`. You can also type the name directly (e.g. `homarr`).
-- **Yes/No prompts**:
-  - `[Y/n]` defaults to **Yes** if you press **Enter** (`y` / `Y` = yes, `n` / `N` = no).
-  - `[y/N]` defaults to **No** if you press **Enter** (e.g., Scrutiny, Rclone, Tailscale, LazyDocker default to No unless you type `y`).
-- **Path & domain prompts**: Press **Enter** to keep the `[default: ...]` value, or type an absolute/relative path (if a folder does not exist yet, you will be asked `Create it? [Y/n]`).
-- **Password prompts** (`Rclone WebUI password`): Input is hidden (`read -s`). Press **Enter** immediately to let the installer auto-generate a secure random password and save it to `.env`, or type a password and confirm it.
+- **Main Menu (`archinstall` style):** Type `1`–`10` to inspect or change any category, `i` (or `0`) to **Install & Start**, `d` to **Dry-run** (generate `.env` & configs only), or `q` to quit.
+- **Services Multi-Toggle (`2`):** Enter space-separated numbers (e.g. `1 2 6`), `a` for all, `n` for none, or `b` to go back.
+- **QR Code Logins (`7` & `10`):** Choose **QR code (`tailscale up --qr`)** for phone-scan Tailscale login, render QR codes for Rclone OAuth URLs, and display QR access/login codes for all active services (`./install.sh --print-qr` prints them anytime later).
+- **Hidden Passwords:** Password/API key prompts use silent input (`read -s`). Leave Pi-hole or Rclone passwords blank and press **Enter** to auto-generate strong random passwords saved to `.env`.
 
 ### 3. `./stop.sh` and `./uninstall.sh` Options
 

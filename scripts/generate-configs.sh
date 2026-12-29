@@ -21,6 +21,11 @@ TAILSCALE_DNS="${TAILSCALE_DNS:-}"
 USE_CADDY="${USE_CADDY:-0}"
 PIHOLE_DNSMASQ_DIR="${PIHOLE_DNSMASQ_DIR:-${ROOT_DIR}/data/pihole/etc-dnsmasq.d}"
 GLANCE_WEATHER_LOCATION="${GLANCE_WEATHER_LOCATION:-New York, United States}"
+GLANCE_WEATHER_UNITS="${GLANCE_WEATHER_UNITS:-metric}"
+GLANCE_HOUR_FORMAT="${GLANCE_HOUR_FORMAT:-24h}"
+GLANCE_FIRST_DAY="${GLANCE_FIRST_DAY:-monday}"
+GLANCE_NEWS_FEEDS="${GLANCE_NEWS_FEEDS:-world+tech}"
+GLANCE_SUBREDDITS="${GLANCE_SUBREDDITS:-technology,science,selfhosted}"
 JELLYFIN_API_KEY="${JELLYFIN_API_KEY:-}"
 NAVIDROME_USER="${NAVIDROME_USER:-}"
 NAVIDROME_PASS="${NAVIDROME_PASS:-}"
@@ -125,14 +130,14 @@ fi
 # Plus a dedicated Homelab tab for service monitors.
 GLANCE_YML="${ROOT_DIR}/generated/glance/glance.yml"
 {
-  cat <<'EOF'
+  cat <<EOF
 pages:
   - name: Home
     columns:
       - size: small
         widgets:
           - type: calendar
-            first-day-of-week: monday
+            first-day-of-week: ${GLANCE_FIRST_DAY}
 
           - type: rss
             title: Hot News
@@ -140,12 +145,47 @@ pages:
             collapse-after: 5
             cache: 30m
             feeds:
+EOF
+  case "$GLANCE_NEWS_FEEDS" in
+    tech)
+      cat <<'EOF'
+              - url: https://feeds.arstechnica.com/arstechnica/index
+                title: Ars Technica
+              - url: https://www.theverge.com/rss/index.xml
+                title: The Verge
+              - url: https://hnrss.org/frontpage
+                title: Hacker News RSS
+EOF
+      ;;
+    world)
+      cat <<'EOF'
+              - url: https://feeds.bbci.co.uk/news/world/rss.xml
+                title: BBC World
+              - url: https://www.theguardian.com/world/rss
+                title: The Guardian
+              - url: https://rss.nytimes.com/services/xml/rss/nyt/World.xml
+                title: NYT World
+EOF
+      ;;
+    http://*|https://*)
+      cat <<EOF
+              - url: ${GLANCE_NEWS_FEEDS}
+                title: Custom Hot News
+EOF
+      ;;
+    *)
+      cat <<'EOF'
               - url: https://feeds.bbci.co.uk/news/rss.xml
                 title: BBC News
               - url: https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml
                 title: NY Times
               - url: https://feeds.arstechnica.com/arstechnica/index
                 title: Ars Technica
+EOF
+      ;;
+  esac
+
+  cat <<'EOF'
 
       - size: full
         widgets:
@@ -222,22 +262,35 @@ EOF
   cat <<'EOF'
           - type: group
             widgets:
+EOF
+  IFS=',' read -r -a SUB_ARR <<< "$GLANCE_SUBREDDITS"
+  local_sub_count=0
+  for sub in "${SUB_ARR[@]:-}"; do
+    sub="$(echo "$sub" | tr -d '[:space:]')"
+    [[ -z "$sub" ]] && continue
+    local_sub_count=$((local_sub_count + 1))
+    cat <<EOF
+              - type: reddit
+                subreddit: ${sub}
+                show-thumbnails: true
+EOF
+  done
+  if [[ "$local_sub_count" -eq 0 ]]; then
+    cat <<'EOF'
               - type: reddit
                 subreddit: technology
                 show-thumbnails: true
-              - type: reddit
-                subreddit: science
-                show-thumbnails: true
-              - type: reddit
-                subreddit: selfhosted
-                show-thumbnails: true
+EOF
+  fi
+
+  cat <<EOF
 
       - size: small
         widgets:
           - type: weather
-            location: ${GLANCE_WEATHER_LOCATION}
-            units: metric
-            hour-format: 24h
+            location: \${GLANCE_WEATHER_LOCATION}
+            units: ${GLANCE_WEATHER_UNITS}
+            hour-format: ${GLANCE_HOUR_FORMAT}
 
           - type: server-stats
             servers:

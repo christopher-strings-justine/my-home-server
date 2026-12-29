@@ -261,6 +261,8 @@ TAILSCALE_DETECTED_DNS=""
 setup_tailscale_host() {
   local auth_key="${1:-}"
   local non_interactive="${2:-0}"
+  local use_qr="${3:-0}"
+  local enable_ssh="${4:-0}"
 
   if ! command -v tailscale >/dev/null 2>&1; then
     echo "Installing Tailscale on host..."
@@ -281,17 +283,27 @@ setup_tailscale_host() {
     local -a ts_args=()
     if [[ -n "$auth_key" ]]; then
       ts_args+=(--auth-key="$auth_key")
+    elif [[ "$use_qr" -eq 1 ]]; then
+      ts_args+=(--qr)
     elif [[ "$non_interactive" -eq 0 ]]; then
       echo "Tailscale login method:"
-      echo "  1) Browser login link (interactive) [default]"
-      echo "  2) Paste Tailscale auth key"
+      echo "  1) QR code in terminal (--qr) [default]"
+      echo "  2) Browser login link"
+      echo "  3) Paste Tailscale auth key"
       local auth_choice
       auth_choice="$(prompt_with_default "Login option" "1")"
-      if [[ "$auth_choice" == "2" ]]; then
+      if [[ "$auth_choice" == "1" ]]; then
+        ts_args+=(--qr)
+      elif [[ "$auth_choice" == "3" ]]; then
         read -r -s -p "Enter Tailscale auth key: " auth_key
         echo >&2
         [[ -n "$auth_key" ]] && ts_args+=(--auth-key="$auth_key")
       fi
+    fi
+
+    if [[ "$enable_ssh" -eq 1 ]]; then
+      ts_args+=(--ssh)
+    elif [[ "$non_interactive" -eq 0 ]]; then
       if prompt_yes_no "Enable Tailscale SSH access on this host (--ssh)?" "N"; then
         ts_args+=(--ssh)
       fi
@@ -306,6 +318,94 @@ setup_tailscale_host() {
   TAILSCALE_DETECTED_DNS="$(detect_tailscale_dns)"
   [[ -n "$TAILSCALE_DETECTED_IP" ]] && echo "Detected Tailscale IPv4: ${TAILSCALE_DETECTED_IP}"
   [[ -n "$TAILSCALE_DETECTED_DNS" ]] && echo "Detected Tailscale MagicDNS: ${TAILSCALE_DETECTED_DNS}"
+}
+
+ensure_qrencode() {
+  if command -v qrencode >/dev/null 2>&1; then
+    return 0
+  fi
+  if command -v apt-get >/dev/null 2>&1; then
+    sudo apt-get update && sudo apt-get install -y qrencode >/dev/null 2>&1 || true
+  elif command -v pacman >/dev/null 2>&1; then
+    sudo pacman -Sy --noconfirm qrencode >/dev/null 2>&1 || true
+  elif command -v dnf >/dev/null 2>&1; then
+    sudo dnf install -y qrencode >/dev/null 2>&1 || true
+  elif command -v zypper >/dev/null 2>&1; then
+    sudo zypper install -y qrencode >/dev/null 2>&1 || true
+  fi
+}
+
+print_qr_code() {
+  local label="$1"
+  local value="$2"
+  echo ""
+  echo "--- ${label} ---"
+  echo "URL: ${value}"
+  if command -v qrencode >/dev/null 2>&1; then
+    qrencode -t ANSIUTF8 -m 1 "$value"
+  elif command -v python3 >/dev/null 2>&1 && python3 -c "import qrcode" >/dev/null 2>&1; then
+    python3 -c 'import sys, qrcode; qr = qrcode.QRCode(border=1); qr.add_data(sys.argv[1]); qr.print_ascii(invert=True)' "$value"
+  else
+    echo "(Install 'qrencode' to render scannable terminal QR codes.)"
+  fi
+}
+
+print_service_qr_codes() {
+  local env_file="$1"
+  [[ -f "$env_file" ]] || return 0
+  (
+    set -a
+    # shellcheck disable=SC1090
+    source "$env_file"
+    set +a
+
+    local profiles="${COMPOSE_PROFILES:-}"
+    local host_ip="${HOST_IP:-127.0.0.1}"
+    local domain="${HOMELAB_DOMAIN:-localhost}"
+    local use_caddy="${USE_CADDY:-0}"
+    local ts_dns="${TAILSCALE_DNS:-}"
+
+    svc_qr_url() {
+      local sub="$1"
+      local port="$2"
+      local path="${3:-}"
+      if [[ "$use_caddy" == "1" && "$domain" != "localhost" ]]; then
+        printf 'http://%s.%s%s' "$sub" "$domain" "$path"
+      elif [[ -n "$ts_dns" && "$use_caddy" == "1" ]]; then
+        printf 'https://%s:%s%s' "$ts_dns" "$port" "$path"
+      else
+        printf 'http://%s:%s%s' "$host_ip" "$port" "$path"
+      fi
+    }
+
+    echo ""
+    echo "=== QR Login & Service Access Codes ==="
+    if [[ -n "$ts_dns" && "$use_caddy" == "1" ]]; then
+      print_qr_code "Tailscale HTTPS Control Center" "https://${ts_dns}"
+    fi
+    if [[ ",${profiles}," == *",glance,"* ]]; then
+      print_qr_code "Glance Dashboard" "$(svc_qr_url "home" "${GLANCE_PORT:-3000}")"
+    elif [[ ",${profiles}," == *",homarr,"* ]]; then
+      print_qr_code "Homarr Dashboard" "$(svc_qr_url "home" "${HOMARR_PORT:-7575}")"
+    elif [[ ",${profiles}," == *",homer,"* ]]; then
+      print_qr_code "Homer Dashboard" "$(svc_qr_url "home" "${HOMER_PORT:-8085}")"
+    fi
+    if [[ ",${profiles}," == *",pihole,"* ]]; then
+      print_qr_code "Pi-hole Admin Login" "$(svc_qr_url "pihole" "${PIHOLE_PORT:-8080}" "/admin")"
+    fi
+    if [[ ",${profiles}," == *",jellyfin,"* ]]; then
+      print_qr_code "Jellyfin Login / Quick Connect" "$(svc_qr_url "jellyfin" "${JELLYFIN_PORT:-8096}")"
+    fi
+    if [[ ",${profiles}," == *",navidrome,"* ]]; then
+      print_qr_code "Navidrome Music Login" "$(svc_qr_url "navidrome" "${NAVIDROME_PORT:-4533}")"
+    fi
+    if [[ ",${profiles}," == *",rclone,"* ]]; then
+      print_qr_code "Rclone Cloud WebUI Login (user: ${RCLONE_USER:-admin})" "$(svc_qr_url "cloud" "${RCLONE_PORT:-5572}")"
+    fi
+    if [[ ",${profiles}," == *",scrutiny,"* ]]; then
+      print_qr_code "Scrutiny Disk Telemetry" "$(svc_qr_url "scrutiny" "${SCRUTINY_PORT:-8086}")"
+    fi
+  )
 }
 
 configure_tailscale_serve() {
